@@ -4,6 +4,77 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## Android 26.11.1-intercom.16
+
+| The update card | When an update does not install |
+| --- | --- |
+| ![A dark card with the Lattice mark: "Lattice 26.11.1-intercom.14 is ready", two points of what is new, More, Later and a filled Update button; below it the same card while downloading, with a progress bar at 40 %](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.16/docs/images/android-update-card.png) | ![The card "Lattice update failed" with the hint about Samsung Auto Blocker, a filled button Open security settings, Close and Try again](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.16/docs/images/android-auto-blocker.png) |
+
+<sub>Drawn from the app's own previews, with made-up text.</sub>
+
+`android-v26.11.1-intercom.16`, based on Element X Android 26.11.1. Call library 0.1.2-intercom.8, RTC core
+0.5.0-intercom.5. Released together with the desktop's 1.12.35-intercom.16.
+
+- **Updating from the dialog at the start no longer ends in "The update was cancelled".** Tapping
+  *Update* in the dialog that comes up when Lattice is opened could fail every time, also with
+  Samsung's Auto Blocker turned off, while the same update from the settings went through. Three
+  things were wrong, all in what happens when an update is asked for more than once:
+  - Every new attempt threw away the attempt before it, and Android's "aborted" for the old one
+    was taken for the new one's. The dialog then said the update was cancelled and offered *Try
+    again*, which threw away the attempt that was in fact running, and so on. Android's answers
+    are now taken for the attempt they name; an old attempt's answer changes nothing.
+  - When Android asked to confirm and you came back without an answer, *Try again* started over
+    and dropped the question. It now shows Android's question again. And an update that Android
+    is already installing, which takes a while for a file of this size, is waited for instead
+    of being called "not confirmed" after ten seconds.
+  - When the app is opened it looks for releases, and an update asked for in that moment did
+    not start at all: the dialog waited at "Starting the download". It now waits for the look
+    and then runs. A second tap on *Update* is no longer a second update, and the dialog no
+    longer goes away and comes back while the app looks.
+  The dialog never did the updating: it shows what the updater does, and hiding it, or leaving
+  the app, stops nothing. That is now a test. Android's status and message for every attempt
+  are in the log (`adb logcat -s InterComUpdate`), with the attempt they belong to.
+- **The dialog is a card in Lattice's look**, like the desktop's: dark and raised, round corners,
+  the Lattice mark, "Lattice <version> is ready", the first points of what is new with *More* for
+  the rest, one filled *Update* button and a quiet *Later*. While it downloads, the progress is a
+  bar in the card, and *Hide* puts it away; the notification goes on showing how far it is. A
+  failure, and what is new after an update, are the same card.
+- **Mark as read takes the "new messages" line with it.** *Mark as read* in the chat list (press
+  and hold a chat), in a chat's settings and in a notification only sent a read receipt: the chat
+  stopped counting as unread, but the line above the first new message, and the button that jumps
+  to it, came back at the old place on the next visit. They follow another marker, the fully-read
+  marker, which stayed where it was. It now moves to the newest message as well. *Mark as read* in
+  the chat itself did the opposite, the marker without the receipt, so a chat marked read away from
+  its newest message stayed unread in the list; it now sends both.
+- **The buttons of the message field are in the middle of the field, for real this time.** The
+  attachment button, the microphone or send button and the emoji were below the middle on phones
+  whose field is taller than the font size suggests, a Samsung with its own font or a larger
+  font among them. The app measured the field but believed the measure only when it was close
+  to what it expected, and otherwise went by the expectation. It now goes by the field as it is.
+  A test lays the message field out and compares the middles of the three buttons with the
+  field's, to one dp, at font sizes from 85 to 200 %, and with three lines of text with the middle
+  of the last line.
+- **How long you stay alone in a private call can be chosen**: in a call, settings → Preferences →
+  *Alone in a private call*: 3, 5 or 10 minutes, or never. Five minutes until you choose. A
+  change during the countdown starts it over.
+- **Not tested on a phone.** Nothing of this release was tried on a phone before it was
+  published, and the failed update of 26.11.1-intercom.15 could not be reproduced here: the
+  cause was found by reading what the updater does when an update is asked for twice, and each
+  of the three faults now has a test, as has the answer about a new attempt that comes before the
+  app has finished handing it over. What Samsung's Auto Blocker itself answers is still not
+  known. The message field's test lays it out with the fonts of the test environment, not a
+  phone's: it shows that the buttons follow the field as it is laid out, not what a particular
+  phone's font measures. *Mark as read* is tested against a stand-in for the Matrix SDK; that the
+  server moves the marker and the chat then shows no line was not tried. What passes: the
+  tests of the parts of the app this release changes (the updater, the message field, the chat
+  list, a chat and its settings, notifications, calls; about 1,800), the call library's tests,
+  and the code checks (ktlint, detekt, Konsist, and Android lint of the updater and the message
+  field). The APK was checked for the unchanged package name, version code 2026110136 and the
+  signing certificate of every release so far, so that it installs over 26.11.1-intercom.15.
+- Known limitations: a refused microphone still ends the call with a way to the settings. A call
+  that joins without a microphone needs another kind of background service on Android 14, and a
+  mistake there stops the call from starting at all; it waits for a phone to try it on.
+
 ## 1.12.35-intercom.15
 
 | Attachments wait above the composer | The mark while it loads, connects, and beside who speaks |

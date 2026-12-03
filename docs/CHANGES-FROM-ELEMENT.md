@@ -218,11 +218,14 @@ The pictures are drawn from the app's own previews, with made-up people and text
 | Deafen | — | A **deafen** button in the call: nobody is heard, the microphone is muted with it and comes back as it was | A.14 |
 | Mute across calls | Every call starts unmuted | Mute and deafen are **kept across calls** | A.14 |
 | Sounds | Element's chimes; the phone's ringtone | **Lattice's own**: join and leave, cues for mute and deafen, the ringback, and the ringtone for incoming calls (the phone's can be chosen) | A.14 |
-| The message field's buttons | Lifted by a fixed distance: below the text's line with a larger font | On the line of the text whatever the font, 48 dp each | A.14 |
+| The message field's buttons | Lifted by a fixed distance: below the text's line with a larger font | In the middle of a field of one line whatever its height, as it is laid out; 48 dp each | A.14, A.16 |
 | Version | — | The same revision as the desktop release of the round, from 14 on | A.14 |
 | Name and icon | Element X | **Lattice** (InterCom up to A.14): its own icon, also themed and as the notification's, an animated splash screen; the package and the sign-in are unchanged, so it updates in place | A.15 |
 | Loading | A spinner; an empty screen while the session is restored | The icon's bars rising and falling, at the start and while a room loads | A.15 |
-| Alone in a direct chat's call | The call ends the moment the other person leaves | Stays **five minutes** with a countdown, *Stay* and *Leave now*, then leaves and says why; never in a room's call | A.15 |
+| Alone in a direct chat's call | The call ends the moment the other person leaves | Stays **five minutes** (3, 5, 10 or never, in the call's Preferences) with a countdown, *Stay* and *Leave now*, then leaves and says why; never in a room's call | A.15, A.16 |
+| The update dialog | — | A card in Lattice's look: the release, the first points of what is new, the progress in the card, one filled button | A.16 |
+| An update asked for twice | — | One install attempt at a time: an earlier attempt's answer changes nothing, a waiting confirmation is asked again, an installation under way is waited for | A.16 |
+| Mark as read | From the chat list, a chat's settings and a notification: the read receipt only, so the "new messages" line and the jump to it come back at the old place; in the chat: the line only, so the chat can stay unread in the list | Both, everywhere: the read receipt and the fully-read marker (`m.fully_read`) on the newest message | A.16 |
 | A camera that cannot be used | Shown as off | The camera with a **red badge** when its permission was refused (a tap asks again or leads to the settings) or the phone has none | A.15 |
 | Connecting and speaking | "Connecting…"; a microphone beside the name | The icon's ring of dots while a call connects; three moving bars beside the name of who speaks | A.15 |
 | Release files | — | The APK as `Lattice-Android-…` and as `InterCom-Android-…`, which the versions before the new name look for; the updater takes either, from `c4g7-dev/InterCom` or `c4g7-dev/Lattice` | A.15 |

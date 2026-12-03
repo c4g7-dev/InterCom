@@ -50,7 +50,9 @@ After that the app [updates itself](UPDATES.md#android).
   a direct chat, the call goes on with "You're alone in this call · disconnecting in 4:59",
   *Stay* (which starts the time over) and *Leave now*. If they come back the countdown goes
   away; if nobody does you are disconnected and told so the next time you look at the app. Only
-  in direct chats: a room's call or a voice channel is never left for you.
+  in direct chats: a room's call or a voice channel is never left for you. The time can be
+  chosen in a call under settings → Preferences → *Alone in a private call*: 3, 5 or 10 minutes,
+  or never.
 - **The camera button says when the camera cannot be used**: a small red badge on it when
   Android refused the permission (a tap asks again or leads to the settings) or the phone has no
   camera.
@@ -172,9 +174,8 @@ that line, the phone and its Android version into an
 - A microphone that is not permitted ends the call with a way to the settings: a call without
   a microphone needs another kind of background service on Android 14, which is not done yet.
   The camera has states of its own.
-- How long you stay alone in a private call (five minutes) cannot be changed on Android yet. With
-  another device of your own in the same call, being alone is noticed once the call's media
-  shows only your devices.
+- With another device of your own in the same call, being alone is noticed once the call's
+  media shows only your devices.
 - A call joins without a "dead man's switch" (MSC4140 delayed events are not in the SDK's
   bindings): a phone that loses its connection mid-call stays listed in the call until its
   membership expires.

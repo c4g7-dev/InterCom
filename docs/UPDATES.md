@@ -201,7 +201,7 @@ Settings → **Lattice updates**:
 
 | The dot on the avatar | Settings | The dialog |
 | --- | --- | --- |
-| ![The chat list's top bar, a red dot on the avatar](images/android-update-dot.png) | ![The settings beginning with "Update available"](images/android-update-settings.png) | ![The dialog "Lattice 26.11.1-intercom.14 is available" with what is new](images/android-update-dialog.png) |
+| ![The chat list's top bar, a red dot on the avatar](images/android-update-dot.png) | ![The settings beginning with "Update available"](images/android-update-settings.png) | ![The card "Lattice 26.11.1-intercom.14 is ready" with the first points of what is new, More, Later and Update](images/android-update-dialog.png) |
 
 While a newer release is known, the avatar at the top of the chat list, which leads to the
 settings, has a red dot, and the settings begin with **Update available**.
@@ -213,9 +213,17 @@ version; any way of closing it counts as seen, and a first install shows nothing
 the text of the GitHub releases, drawn as text and lists: HTML in them is not interpreted,
 pictures are not loaded, and a link is its text.
 
-With *Install updates automatically* off, a dialog says "Lattice <version> is available", with
-*Update now*, *Later* (24 hours for that release) and *Release notes*. *Update now* downloads on
-whatever connection there is, mobile data included.
+With *Install updates automatically* off, a card says "Lattice <version> is ready", with the
+first points of what is new and *More* for the rest, *Update* and *Later* (24 hours for that
+release). *Update* downloads on whatever connection there is, mobile data included; the card
+then shows the download as a bar, and *Hide* puts it away without stopping anything: the update
+is not the card's, and goes on with the card closed or the app left.
+
+An update is one attempt at a time (26.11.1-intercom.16). Asking again while Android still waits
+for its question to be answered shows the question again; an update Android is installing is
+waited for; and what Android answers about an earlier attempt changes nothing. Before, each new
+attempt threw away the one before it and then took that one's "aborted" for its own: "The update
+was cancelled", again and again, which is what happened from the dialog on 26.11.1-intercom.15.
 
 What happens on the phone:
 

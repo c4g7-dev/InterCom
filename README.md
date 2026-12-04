@@ -152,6 +152,8 @@ stand-in, as there is no media server behind it. More, with every change:
 - Shared screens with sound, a volume for every tile, an equal grid; mute and deafen that are
   kept across calls, with the app's own sounds and ringtone
 - The same near-black look; pictures sent together as one gallery, several sent at once
+- Pictures and files wait above the message field while you type; Discord's bars for unread
+  messages above and for the way back to the newest
 - Updates itself and finds a release within minutes, with what is new in it; no Firebase
 
 </details>

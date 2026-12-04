@@ -4,6 +4,56 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## Android 26.11.1-intercom.17
+
+| Attachments above the message field | Unread messages above | Far back |
+| --- | --- | --- |
+| ![Two pictures and a PDF as cards above the message field, the second picture with a spinner while it is sent, the others with a ✕; "Photos from Saturday" typed in the field](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.17/docs/images/android-attachment-tray.png) | ![A dark bar along the top of a chat: "12 new messages since 12:34" and Mark as read in the accent](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.17/docs/images/android-unread-bar.png) | ![A dark bar above the message field: "You're viewing older messages" and a Jump to present button; below it the same with "New messages below"](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.17/docs/images/android-jump-to-present.png) |
+
+<sub>Drawn from the app's own previews, with made-up text.</sub>
+
+`android-v26.11.1-intercom.17`, based on Element X Android 26.11.1. Call library 0.1.2-intercom.8, RTC core
+0.5.0-intercom.5, as in 26.11.1-intercom.16.
+
+- **The buttons of the message field are on the line of the text, now measured where they are
+  placed.** 26.11.1-intercom.15 and .16 lifted the attachment button, the send or microphone
+  button and the emoji by a distance worked out from the field's height with one line, measured on
+  an earlier frame or estimated from the font size. Rendered at font sizes of 100, 115 and 130 %,
+  with the field as tall as its text and taller (as a phone's own font makes it), .15 had them up
+  to 9 dp below the middle of a taller field, .16 up to 3 dp off with one line and 6 to 9 dp above
+  the last of three lines. The text input now says where the centre of its last line is, read
+  from the text as it was just measured, and the buttons are placed on it in the same layout
+  pass: within 1 dp of the middle with one line and of the last line with more, in the plain and
+  in the formatting editor. A long line that wraps grows the field to its lines and no more.
+- **Pictures and files wait above the message field**, as on the desktop and in Discord. What
+  is picked with **+** (gallery, camera, files) becomes a card above the field, a thumbnail for
+  a picture and the name and size for any other file, each with a ✕, and you go on typing or
+  pick more. *Send* sends all of it: the files each as a message, then the pictures as one
+  gallery with the text as its caption; without pictures the text follows the files as a
+  message of its own. A reply goes with the first message. While a card is sent it shows a
+  spinner; one that fails stays, marked, and is tried again with the next *Send*; a file over
+  the server's limit is marked *Too large* at once (a picture or video once it is made smaller)
+  and is not sent. The room's encryption applies as to any upload. While a message is edited,
+  and with Labs → *Attachment tray* turned off, an item opens the preview screen as before.
+  Sharing into Lattice from another app is unchanged.
+- **Unread messages above are a bar along the top**: *12 new messages since 14:32*, which shows
+  the first of them, and **Mark as read**, as on the desktop. It replaces the round button with
+  the chevron, and stays below the pinned messages.
+- **Far back, a bar above the message field**: *You're viewing older messages* (or *New messages
+  below* when some came in) and **Jump to present**, from one and a half screens away from the
+  newest message or when the newest are not loaded. Closer to the bottom the round button stays.
+- **Not tested on a phone.** The message field was laid out in the test environment's renderer,
+  at three font sizes, empty, with one line and three, in both editors, also with a field made
+  taller than its text; its tests compare the buttons with the field and with the last line to
+  1 dp at seven font sizes. Phone fonts were not tried. The tray is tested against a stand-in
+  for the upload (one batch for pictures with the caption, the files and then the text, a file
+  too large, a failure and the retry); an upload to a real server was not tried, nor the camera.
+  The bars are tested in the timeline (the text, *Mark as read*, *Jump to present*). Code
+  checks: ktlint, detekt, Konsist.
+- Known limitations: a card shows a spinner while it is sent, not how far it is: the upload
+  reports no progress to the message field. The tray is the room's while it is open; leaving
+  the room empties it. *New messages below* gives no count, which the timeline does not have.
+
 ## Android 26.11.1-intercom.16
 
 | The update card | When an update does not install |

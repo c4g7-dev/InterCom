@@ -68,6 +68,18 @@ After that the app [updates itself](UPDATES.md#android).
   with "+N", and a tap pages through them. Several pictures can be chosen at once; they are
   sent as a message each, marked as one batch, so every client shows them and Lattice shows
   them together.
+- **Pictures and files wait above the message field**, as on the desktop: what is picked with
+  **+** (gallery, camera, files) becomes a card there, a thumbnail or the file's name and size,
+  with a ✕, and you go on typing. *Send* sends it all: the files each as a message, then the
+  pictures as one gallery with the text as its caption (without pictures the text comes after
+  the files). A card that fails stays and is tried again with the next *Send*; one over the
+  server's limit is marked *Too large*. Labs → *Attachment tray* goes back to the preview screen
+  per item.
+- **The bars of a chat**, as on the desktop: unread messages above are a bar along the top,
+  *12 new messages since 14:32* and **Mark as read**; far back, a bar above the message field,
+  *You're viewing older messages* and **Jump to present**.
+- **The buttons of the message field are on the line of the text**: in the middle of a field of
+  one line, whatever its height, and on the last line of several, at any font size.
 - **No Firebase, no analytics, no bug report upload.**
 - **Logs for calls**: warnings, errors and everything about calls are mirrored to logcat with
   access tokens and other secrets taken out, so a release build can be followed with
@@ -77,6 +89,10 @@ After that the app [updates itself](UPDATES.md#android).
 | Lattice's look | Pictures sent together | The message field |
 | --- | --- | --- |
 | ![The chat list in Lattice's dark theme](images/android-theme.png) | ![Three pictures as one grid in a message bubble](images/android-gallery.png) | ![The message field with one line and with several](images/android-composer.png) |
+
+| Attachments above the message field | Unread messages above | Far back |
+| --- | --- | --- |
+| ![Two pictures and a PDF as cards above the message field, the second picture with a spinner while it is sent](images/android-attachment-tray.png) | ![A dark bar along the top of a chat: "12 new messages since 12:34" and Mark as read](images/android-unread-bar.png) | ![A dark bar above the message field: "You're viewing older messages" and Jump to present](images/android-jump-to-present.png) |
 
 <sub>Drawn from the app's own previews, with made-up people and text.</sub>
 

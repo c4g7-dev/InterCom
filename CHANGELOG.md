@@ -16,12 +16,12 @@ numbers keep that name; the entries below say what the app was called when they 
 0.5.0-intercom.5, as in 26.11.1-intercom.16.
 
 - **The buttons of the message field are on the line of the text, now measured where they are
-  placed.** 26.11.1-intercom.15 and .16 lifted the attachment button, the send or microphone
-  button and the emoji by a distance worked out from the field's height with one line, measured on
-  an earlier frame or estimated from the font size. Rendered at font sizes of 100, 115 and 130 %,
-  with the field as tall as its text and taller (as a phone's own font makes it), .15 had them up
-  to 9 dp below the middle of a taller field, .16 up to 3 dp off with one line and 6 to 9 dp above
-  the last of three lines. The text input now says where the centre of its last line is, read
+  placed.** 26.11.1-intercom.15 and 26.11.1-intercom.16 lifted the attachment button, the send or
+  microphone button and the emoji by a distance worked out from the field's height with one line,
+  measured on an earlier frame or estimated from the font size. Rendered at font sizes of 100, 115
+  and 130 %, with the field as tall as its text and taller (as a phone's own font makes it),
+  26.11.1-intercom.15 had them up to 9 dp below the middle of a taller field, 26.11.1-intercom.16
+  up to 3 dp off with one line and 6 to 9 dp above the last of three lines. The text input now says where the centre of its last line is, read
   from the text as it was just measured, and the buttons are placed on it in the same layout
   pass: within 1 dp of the middle with one line and of the last line with more, in the plain and
   in the formatting editor. A long line that wraps grows the field to its lines and no more.

@@ -19,7 +19,7 @@ it comes from, which catches a broken download but is no proof of who made it.
 
 | Settings → Lattice | The update card over the user panel |
 | --- | --- |
-| ![The Lattice settings tab: the four switches, Restart to update, and what is new in the update](images/settings-updates.png) | ![The update card over the user panel at four widths: Lattice 1.12.35-intercom.15 is ready with a line of what is new, Later and Update; a download with its bar; the same narrower; the mark and Update alone](images/update-card.png) |
+| ![The Lattice settings tab: the four switches, Restart to update, and what is new in the update](images/settings-updates.png) | ![The update card over the user panel at four widths: Update ready, Lattice 1.12.35-intercom.17 under it, two lines of what is new, What's new with an arrow, Later and Update across the card; Downloading update with its bar and 41 % · 78 MB / 186 MB · 12 MB/s; the ready card narrower, the release wrapped onto two lines; the mark and Update alone](images/update-card.png) |
 
 **When it looks.** At every start, before the window opens, and 30 seconds after the start.
 While it runs: every five minutes, and when you come back to the window, the computer wakes up
@@ -63,12 +63,20 @@ the update stands and what is new in it. A click:
 
 Nothing is installed without that click (or *Update* on the card over the user panel, *Restart
 to update* in the settings or the tray menu, which do the same for a ready update). The **card
-over the user panel** is the one notice of an update besides the button: while something is on
-its way it shows the step ("Downloading 1.12.35-intercom.15 · 42 % · 78 MB / 186 MB · 12 MB/s",
-"Verifying checksum…", "Unpacking…") with a bar that fills, and at the end "Lattice … is ready"
-with a line of what is new, *Later* and *Update*. A click on its line lists the last steps with
-their times. *Later* puts the card away until another release is offered or Lattice starts
-again; the button in the rail stays. An error stays, with *Retry* and *Details*. A dot on the
+over the user panel** is the one notice of an update besides the button. Its head is the mark
+and a short title that is never cut off (*Downloading update*, *Verifying checksum…*,
+*Unpacking…*, *Update ready*, *Update available*, *The update failed*), with the release
+("Lattice 1.12.35-intercom.17") on a line of its own, which wraps in a narrow room list. Under
+the head, across the whole card: while a file comes, a bar that fills and "42 % · 78 MB / 186 MB ·
+12 MB/s"; for an update that is offered, the first line of what is new (two lines at most) with
+**What's new ›**, which opens the notes of every release the update brings (the release page
+where there are none), then *Later* and *Update*, of one width. Where the card is too narrow for
+two buttons side by side, they go one above the other, *Update* on top; a button's words are never
+cut off. A click on the title of an update on its way lists the last steps with their times.
+*Later* puts the card away until another release is offered or Lattice starts again; the button
+in the rail stays. An error stays, with *Details* and *Retry*. Up to 1.12.35-intercom.16 the
+card had the version in its title and cut it off in a narrow room list, with the buttons in the
+text's column. A dot on the
 settings button of the user panel says that an update is ready. Up to 1.12.35-intercom.14 a
 toast at the top left said the same a second time; it is gone. The restart goes ahead also
 while a file is uploading or a call is running: the upload stops and the call ends. Up to

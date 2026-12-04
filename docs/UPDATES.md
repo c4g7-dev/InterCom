@@ -70,7 +70,9 @@ with a line of what is new, *Later* and *Update*. A click on its line lists the 
 their times. *Later* puts the card away until another release is offered or Lattice starts
 again; the button in the rail stays. An error stays, with *Retry* and *Details*. A dot on the
 settings button of the user panel says that an update is ready. Up to 1.12.35-intercom.14 a
-toast at the top left said the same a second time; it is gone.
+toast at the top left said the same a second time; it is gone. The restart goes ahead also
+while a file is uploading or a call is running: the upload stops and the call ends. Up to
+1.12.35-intercom.15 the click did nothing then.
 
 **What's new.** The update button's card and Settings → Lattice show the notes of the release
 that is offered, and of every release between it and the one that runs, newest first. After an

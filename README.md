@@ -85,7 +85,8 @@ stand-in, as there is no media server behind it. More, with every change:
 - Screen share at the screen's own resolution, with presets for text, motion and low bandwidth,
   about 10 Mbit/s at 1080p and 15 Mbit/s at 1440p, codec, bitrate and frame rate to choose
 - One click on the share button shares with the settings of the last time; its chevron opens
-  the dialog, which like every dialog of the call uses the whole window
+  the dialog, which like every dialog of the call uses the whole window while the call stays as
+  it is, every tile in its place
 - The microphone stays on when you join; mute, deafen, camera and screen share on
   Ctrl+Shift+M / D / V / S and from the command line
 - Signal bars that show the connection's quality and open its details (ping, loss, server,
@@ -129,7 +130,7 @@ stand-in, as there is no media server behind it. More, with every change:
 - Pictures sent together are one gallery with a lightbox
 - Pictures start uploading at once; a failed upload is tried once more
 - Discord's way back: *You're viewing older messages* and **Jump to present** above the composer,
-  *12 new messages since 14:32* and **Mark as read** along the top
+  *12 new messages since 14:32* and **Mark as read** along the top, which stays gone once read
 
 </details>
 

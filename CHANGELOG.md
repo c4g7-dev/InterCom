@@ -54,6 +54,52 @@ numbers keep that name; the entries below say what the app was called when they 
   reports no progress to the message field. The tray is the room's while it is open; leaving
   the room empties it. *New messages below* gives no count, which the timeline does not have.
 
+## 1.12.35-intercom.16
+
+- **Opening a menu or dialog in a call no longer reshuffles the call.** Since 1.12.35-intercom.14
+  the call's menus and dialogs (the microphone's and camera's menus, the share dialog, the
+  settings) use the whole window: the call's frame is given the window, and the call keeps itself
+  in its place. But what decides the call's layout still saw the larger window: whether the call
+  is a strip or a grid, how many tiles fit, where the grid starts. So the tiles were laid out anew
+  while the menu was open and jumped back when it closed; in a call lower than 600 pixels, the
+  usual call above the chat, the strip even became a grid. Now everything the layout reads keeps
+  the call's own size while the window is lent, and the call is held in its place from the moment
+  the menu asks for the window, before the frame grows, so that already the first picture of the
+  larger frame has every tile where it was, and so has the first one after it. Nothing in the call
+  is loaded or laid out again. A test draws a call of twelve, plays the host growing and
+  shrinking the frame, and compares every picture drawn on the way with the one before.
+- **The microphone's and camera's menus are tidier.** The devices sat on a lighter band of their
+  own, so the space under a section's name ("Speaker") and between the sections showed as dark
+  bands; they are on the menu's own background now, and the first device is closer to its
+  section's name. A long device name is cut off with "…" and shown whole in its tooltip instead
+  of running out of the menu or taking three lines; the list has a thin scrollbar of the menu's
+  own; and the menu stays within the window, the list fading out at its lower edge while there
+  is more below.
+- **Mark as read keeps the "new messages since…" bar away** (labs *New timeline*). *Mark as
+  read*, in the room or in the room list, moved the read receipt but not the fully read marker,
+  which the bar and the line in the timeline go by: on the next visit both were back. It moves
+  both now, and a *Mark as read* that failed is sent again.
+- **What you have read is kept more reliably** (labs *New timeline*):
+  - it is kept when Lattice quits, restarts for an update, reloads or crashes, not only when you
+    go to another room, and leaving a room right after reading still marks it read;
+  - messages are no longer marked read while the window is visible but not focused;
+  - in a room short enough to fit on the screen, what you see is now marked read;
+  - seeing a gallery marks all its pictures read, also pictures added while it is open;
+  - no stray "New" line when only reactions, edits, call joins or your own messages came after
+    it, and the count on the jump-to-latest button counts only messages.
+- **Restart to update always restarts.** While a file was uploading or a call was running, the
+  click did nothing: the page asked to stay open, and the restart was dropped. It goes ahead now;
+  the upload stops and the call ends.
+
+Checked: the call's unit and browser tests (1,541), among them a call of twelve drawn while a
+menu takes the window and gives it back, picture by picture, and a low call above the chat; the
+device menus in their stories (sections, a long name, many devices); the timeline's and the
+notifications' tests (524), each fix with a test that failed before it; the order of the call's
+frame and the window (19); the updater's tests (26), restarting while a page holds its window
+open among them; `SHA256SUMS` of all four files; the version, the new code and the absence of
+build paths in both archives. Not checked: the app and the Windows installer were not started;
+the attachment tray's new Playwright specs were not run against a homeserver.
+
 ## Android 26.11.1-intercom.16
 
 | The update card | When an update does not install |

@@ -4,6 +4,37 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## 1.12.35-intercom.17
+
+![The update card at four widths: "Update ready" with the release on a line of its own, two lines of what is new, What's new › and the buttons Later and Update across the card; the card while downloading, with its bar and "41 % · 78 MB / 186 MB · 12 MB/s"; the same card narrower, the release wrapping; the mark with Update alone](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.35-intercom.17/docs/images/update-card.png)
+
+<sub>The real card with made-up text, at 300, 300, 220 and 80 pixels.</sub>
+
+- **The update card reads well at every width.** In a narrow room list its title, "Lattice
+  1.12.35-intercom.16 is ready", was cut off after "Lattice 1.12.35-int…", the line of what is new
+  after a few words, and *Later* and *Update* sat in the column of the text, beside the mark, with
+  *Later* in the middle of the card. Now the head is the mark and a short title that is never cut
+  off (*Update ready*, *Downloading update*, *The update failed* and so on), with the release on a
+  line of its own that wraps where it must. Under it, across the whole card: the first line of
+  what is new, on two lines at most, and **What's new ›**, which opens the notes of every release
+  the update brings (clicking the line did that before, but nothing said so); then *Later* and
+  *Update* of one width. Where the card is too narrow for both side by side, they go one above
+  the other, *Update* on top; a button is never narrower than its words. A download shows its bar
+  and "41 % · 78 MB / 186 MB · 12 MB/s" across the card, an error *Details* and *Retry* the same
+  way.
+
+Checked: the card's tests (27) and its view model's (13), at widths from 80 to 400 pixels in
+every state, and its pictures; the typecheck of the web app and of the components; the
+attachment tray's Playwright specs against a test homeserver (12, in both composers: Enter
+with files and no text, the text as the gallery's caption, Escape, Backspace, pasted pictures,
+a file over the server's limit, an encrypted room); a toast drawn over a running call, against a test
+LiveKit server; `SHA256SUMS` of all four files; the version, the new code and the absence of
+build paths in both archives. Not checked: the app and the Windows installer were not started.
+Of upstream's Playwright specs next to the tray's, 11 fail with Lattice: six comparisons with
+screenshots of Element's look, and five of the file panel, where a dialog stays over the room's
+header; they were not looked into. Known: a toast is drawn over a dialog of the call too (the
+share dialog, the call's settings), where the dialog should be on top; to be fixed.
+
 ## Android 26.11.1-intercom.17
 
 | Attachments above the message field | Unread messages above | Far back |

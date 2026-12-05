@@ -111,7 +111,8 @@ The app contains no Google Firebase, so push needs a
 
 The homeserver must reach the distributor's Matrix gateway over HTTPS (for ntfy.sh:
 `https://ntfy.sh/_matrix/push/v1/notify`). Without a distributor, messages arrive only while the
-app is open.
+app is open. [Lattice Server](../server/README.md) runs its own ntfy at `ntfy.<your domain>`:
+set it in the ntfy app as the default server.
 
 ## Sign-in
 

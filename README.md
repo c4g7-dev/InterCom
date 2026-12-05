@@ -291,6 +291,12 @@ set of tokens: [docs/DESIGN.md](docs/DESIGN.md).
 Lattice talks to standard Matrix servers; nothing specific to it is needed. Calls have the
 requirements of Element Call.
 
+**No server yet?** [Lattice Server](server/README.md) sets one up on a single Linux machine with
+one interactive installer: Synapse, Matrix Authentication Service, LiveKit with the MatrixRTC
+Authorization Service, TURN, ntfy for push and TLS, tuned for Lattice and built only from the
+official upstream images (one command updates them). It includes a doctor that checks any
+server from outside: `server/doctor example.org`.
+
 <details>
 <summary>What calls need</summary>
 
@@ -367,6 +373,7 @@ Bugs in Lattice's changes belong in this repository's
 | [Design](docs/DESIGN.md) | The reasoning, the mark and the tokens |
 | [Updates](docs/UPDATES.md) | How both apps update themselves; from InterCom to Lattice |
 | [Android](docs/ANDROID.md) | Features, push notifications, installing and troubleshooting |
+| [Lattice Server](server/README.md) | Your own server for Lattice: installer, doctor, updates, backups |
 | [Sharing audio on Linux](docs/AUDIO-LINUX.md) | Outputs, mixes and your own virtual devices |
 | [Call diagnostics](docs/DIAGNOSTICS.md) | The log of a run and the script that reads it |
 | [Building](docs/BUILDING.md) | Desktop, Android and releases |

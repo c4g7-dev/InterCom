@@ -334,7 +334,8 @@ class Doctor:
     def wellknown(self) -> None:
         r, a = self.r, self.a
         r.section(f"Discovery ({a.domain})")
-        resp = self.http.get(f"https://{a.domain}/.well-known/matrix/server")
+        apex = a.domain if a.wellknown_port == 443 else f"{a.domain}:{a.wellknown_port}"
+        resp = self.http.get(f"https://{apex}/.well-known/matrix/server")
         data = resp.json()
         if resp.status == 200 and isinstance(data, dict) and data.get("m.server"):
             r.ok(".well-known/matrix/server", data["m.server"])
@@ -348,7 +349,7 @@ class Doctor:
                    "(lattice-server does this when the domain points at the server; otherwise put the file\n"
                    "on the website of the domain, see server/README.md, DNS)")
 
-        resp = self.http.get(f"https://{a.domain}/.well-known/matrix/client")
+        resp = self.http.get(f"https://{apex}/.well-known/matrix/client")
         data = resp.json()
         if resp.status != 200 or not isinstance(data, dict):
             r.fail(".well-known/matrix/client", describe(resp),
@@ -486,7 +487,8 @@ class Doctor:
                 r.fail("/_matrix/client/v1/rtc/transports", describe(resp),
                        "needs Synapse 1.140 or newer with matrix_rtc.transports set")
         elif resp.status == 200 and isinstance(data, dict):
-            transports = data.get("rtc_transports") or []
+            # The stable endpoint answers {"transports": [...]}, the unstable one {"rtc_transports": [...]}
+            transports = data.get("transports") or data.get("rtc_transports") or []
             kinds = ", ".join(t.get("type", "?") for t in transports)
             lk = [t for t in transports if t.get("type") == "livekit" and t.get("livekit_service_url")]
             if lk:
@@ -698,6 +700,8 @@ def main(argv: List[str]) -> int:
     p.add_argument("--coturn-port", type=int, default=0, help="also check coturn on this UDP port")
     p.add_argument("--public-ip", help="the address LiveKit announces, to compare with DNS")
     p.add_argument("--no-federation", action="store_true", help="the server does not federate")
+    p.add_argument("--wellknown-port", type=int, default=443,
+                   help="port of the domain's .well-known (always 443 in real use; for test setups)")
     p.add_argument("--insecure", action="store_true", help="accept any TLS certificate (test setups)")
     p.add_argument("--resolve", action="append", default=[], metavar="HOST:IP",
                    help="use IP for HOST instead of DNS (repeatable)")

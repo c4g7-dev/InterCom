@@ -4,6 +4,11 @@
 # https://github.com/coturn/coturn/blob/master/docker/coturn/turnserver.conf
 
 listening-port=${COTURN_PORT}
+#%if BIND_IP_SET
+# coturn uses the host's network: keep it on the address the other ports are bound to
+listening-ip=${BIND_IP}
+relay-ip=${BIND_IP}
+#%endif
 realm=${MATRIX_HOST}
 use-auth-secret
 static-auth-secret=${TURN_SHARED_SECRET}

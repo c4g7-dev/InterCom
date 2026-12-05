@@ -520,6 +520,9 @@ render() {
 prepare_data_dirs() {
     mkdir -p "$DIR"/data/{postgres,synapse,traefik,ntfy,draupnir} "$DIR/backups" "$DIR/versions.history" "$DIR/.state"
     chmod 700 "$DIR/backups" "$DIR/.state"
+    # PostgreSQL drops to its own user (uid 70) and must be able to enter the mount point; the
+    # database directory inside it stays 0700 and owned by that user
+    chmod 755 "$DIR/data/postgres"
     # Synapse runs as 991:991 and must own its data
     if [[ "$(stat -c %u "$DIR/data/synapse")" != 991 ]]; then
         if [[ $EUID -eq 0 ]]; then
@@ -808,6 +811,8 @@ cmd_doctor() {
     is_yes "$(setting FEDERATION_ENABLED yes)" || args+=(--no-federation)
     [[ -n "$(setting PUBLIC_IPV4)" ]] && args+=(--public-ip "$(setting PUBLIC_IPV4)")
     [[ "$(setting TLS_MODE)" == selfsigned ]] && args+=(--insecure)
+    # Test setups on other ports serve the domain's .well-known on that port too
+    is_yes "$(setting SERVE_APEX)" && [[ "$(setting HTTPS_PORT 443)" != 443 ]] && args+=(--wellknown-port "$(setting HTTPS_PORT)")
     if ((local_only)); then
         # This server's own names point at this machine; anything else (a website serving
         # .well-known for the domain) is looked up as usual
@@ -929,14 +934,15 @@ cmd_update() {
     load_instance
     check_docker_access
     take_lock
-    local args=() rc=0 stamp repo_pins=0
+    local args=() rc=0 stamp repo_pins=0 dry_run=0
     while (($#)); do
         case "$1" in
+            --dry-run) dry_run=1 ;;
             --allow-major) args+=(--allow-major) ;;
             --only) args+=(--only "$2"); shift ;;
             --repo-pins) repo_pins=1 ;;
             --yes | -y) ASSUME_YES=1 ;;
-            *) die "usage: lattice-server update [--yes] [--allow-major] [--only KEY,KEY] [--repo-pins]" ;;
+            *) die "usage: lattice-server update [--dry-run] [--yes] [--allow-major] [--only KEY,KEY] [--repo-pins]" ;;
         esac
         shift
     done
@@ -944,6 +950,7 @@ cmd_update() {
     step "Looking up the newest upstream releases"
     if ((repo_pins)); then
         diff -u "$DIR/versions.env" "$SERVER_DIR/versions.env" && { ok "same pins as the repository"; return 0; }
+        ((dry_run)) && return 0
         confirm "Use the repository's pins (above)?" || exit 1
     else
         python3 "$LIB/versions.py" check --file "$DIR/versions.env" "${args[@]}" || rc=$?
@@ -954,6 +961,11 @@ cmd_update() {
             *) die "version check failed" ;;
         esac
         say "Release notes are linked above; read them for breaking changes before you go on."
+        if ((dry_run)); then
+            step "Dry run: the pins would change like this (nothing is changed)"
+            python3 "$LIB/versions.py" bump --dry-run --file "$DIR/versions.env" "${args[@]}" || true
+            return 0
+        fi
         confirm "Update now (backs up the databases first)?" || exit 1
     fi
 
@@ -1029,9 +1041,18 @@ auto_rollback() {
     local work="$1" stamp="$2" rc=0
     alog "rolling back to the previous versions"
     cp "$work/versions.env" "$DIR/versions.env"
+    # This update is undone: `lattice-server rollback` must not offer the same pins again
+    [[ -f "$DIR/versions.history/$stamp-before-update.env" ]] &&
+        mv "$DIR/versions.history/$stamp-before-update.env" "$DIR/versions.history/$stamp-before-update.used"
     "$SELF" --dir "$DIR" apply >>"$DIR/auto-patch.log" 2>&1 || rc=$?
     if ((rc == 0)); then
         alog "rolled back: the server runs its previous versions again"
+        "$SELF" --dir "$DIR" doctor --local --no-color --report "$work/rolled-back.json" >"$work/doctor-rolled-back.txt" 2>&1 || true
+        if [[ -n "$(new_failures "$work/before.json" "$work/rolled-back.json")" ]]; then
+            alog "the doctor still finds new failures after the rollback: see $work/doctor-rolled-back.txt"
+        else
+            alog "the doctor finds the server as it was before the update"
+        fi
         return 0
     fi
     alog "the previous versions do not start either: restoring the databases of before the update"
@@ -1219,6 +1240,19 @@ EOF
 
 # --- backups
 
+# tar with the rights to read and write every data directory (Synapse's belongs to uid 991):
+# directly when run as root, otherwise in a throwaway container. Owners are kept as numbers.
+tar_as_root() {
+    if [[ $EUID -eq 0 ]]; then
+        tar --numeric-owner "$@"
+    else
+        local pins="$DIR/versions.env" image
+        [[ -f "$pins" ]] || pins="$SERVER_DIR/versions.env"
+        image="$(grep '^SYNAPSE_IMAGE=' "$pins" | cut -d= -f2-)"
+        docker run --rm --user 0 --network none --entrypoint tar -v "$DIR:$DIR" "$image" --numeric-owner "$@"
+    fi
+}
+
 cmd_backup() {
     load_instance
     check_docker_access
@@ -1234,8 +1268,11 @@ cmd_backup() {
     [[ -f "$DIR/compose.override.yaml" ]] && paths+=(compose.override.yaml)
     local excludes=()
     ((media)) || excludes+=(--exclude=data/synapse/media_store)
-    tar -C "$DIR" "${excludes[@]}" -czf "$work/instance.tar.gz" "${paths[@]}"
-    tar -C "$work" -cf "$archive" synapse.dump mas.dump instance.tar.gz
+    if ! tar_as_root -C "$DIR" "${excludes[@]}" -czf "$work/instance.tar.gz" "${paths[@]}" ||
+        ! tar -C "$work" -cf "$archive" synapse.dump mas.dump instance.tar.gz; then
+        rm -rf "$work" "$archive"
+        die "the backup failed (nothing was kept)"
+    fi
     chmod 600 "$archive"
     rm -rf "$work"
     ok "$archive ($(du -h "$archive" | cut -f1))"
@@ -1284,17 +1321,20 @@ cmd_restore() {
         mv "$DIR/data/postgres" "$DIR/data/postgres.before-restore-$stamp"
         say "the old database files are kept in data/postgres.before-restore-$stamp"
     fi
-    tar -C "$DIR" -xzf "$work/instance.tar.gz"
+    # Parents that the archive does not list are made by tar; when tar runs in a container as
+    # root (see tar_as_root) they would belong to root
+    mkdir -p "$DIR/config/synapse" "$DIR/config/mas" "$DIR/data"
+    tar_as_root -C "$DIR" -xzf "$work/instance.tar.gz"
     load_instance
     sync_pins
     selfsigned_cert
     render
     prepare_data_dirs
-    step "Restoring the databases"
+    step "Starting PostgreSQL"
     compose up -d postgres
     local deadline=$((SECONDS + 120))
     until compose exec -T postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 &&
-        compose exec -T postgres psql -U postgres -lqt 2>/dev/null | cut -d'|' -f1 | grep -qw mas; do
+        grep -qw mas <<<"$(compose exec -T postgres psql -U postgres -lqt 2>/dev/null | cut -d'|' -f1)"; do
         ((SECONDS < deadline)) || die "PostgreSQL did not come up"
         sleep 2
     done
@@ -1351,7 +1391,7 @@ Accounts
 
 Staying current
   check-updates [--quiet]       newest stable upstream releases, with release notes (changes nothing)
-  update [--allow-major] [--only KEYS] [--repo-pins]
+  update [--dry-run] [--allow-major] [--only KEYS] [--repo-pins]
                                 back up the databases, bump the pins, pull, restart, run the doctor
   rollback                      back to the versions before the last update
   auto-patch                    patch-level updates only, unattended: dump, update, doctor,

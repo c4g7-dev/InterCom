@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -84,6 +85,23 @@ USER_FILES: List[Tuple[str, str]] = [
      "#  hostname: smtp.example.org\n#  port: 587\n#  username: matrix@example.org\n#  password: ...\n"
      "#account:\n#  password_recovery_enabled: true\n{}\n"),
 ]
+
+# The files each service reads at start. Their hash goes into a label of the service, so that
+# `docker compose up` recreates the container when one of them changes (Compose itself only
+# notices changes to compose.yaml). A path ending in / means everything below it.
+CONFIG_DEPS: Dict[str, List[str]] = {
+    "TRAEFIK": ["config/traefik/traefik.yml", "config/tls/"],
+    "SYNAPSE": ["config/synapse/", "config/secrets/"],
+    "MAS": ["config/mas/", "config/secrets/"],
+    "LIVEKIT": ["config/livekit/", "config/secrets/livekit_secret"],
+    "LK_JWT": ["config/synapse/lk-jwt-service.yaml", "config/secrets/livekit_secret"],
+    "WELLKNOWN": ["config/wellknown/"],
+    "NTFY": ["config/ntfy/"],
+    "ELEMENT": ["config/element/"],
+    "KETESA": ["config/ketesa/"],
+    "DRAUPNIR": ["config/draupnir/"],
+    "COTURN": ["config/coturn/", "config/secrets/turn_shared_secret"],
+}
 
 NAME_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 ENV_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
@@ -244,6 +262,9 @@ def derive(v: Dict[str, str]) -> Dict[str, str]:
         raise SystemExit("settings.env: COMPOSE_PROJECT may hold lower-case letters, digits, - and _ only")
     setdef(d, "BIND_IP", "")
     d["BIND_PREFIX"] = f"{d['BIND_IP']}:" if d["BIND_IP"] else ""
+    d["BIND_IP_SET"] = yn(bool(d["BIND_IP"]))
+    d["HTTPS_INTERNAL_443"] = yn(d["HTTPS_PORT"] != "443")
+    d["HTTPS_ENTRYPOINTS"] = "websecure, websecure-internal" if d["HTTPS_PORT"] != "443" else "websecure"
     return d
 
 
@@ -309,6 +330,35 @@ def write(path: str, content: str, mode: int, dry_run: bool) -> bool:
     return True
 
 
+def config_hashes(instance: str, rendered: Dict[str, str]) -> Dict[str, str]:
+    """CONFIG_HASH_<SERVICE> for each service: the files on disk, overlaid with what this run
+    renders (so that a dry run shows the same labels as the real run)."""
+    files: Dict[str, bytes] = {}
+    for top in ("config/traefik", "config/tls", "config/synapse", "config/mas", "config/livekit",
+                "config/wellknown", "config/ntfy", "config/element", "config/ketesa", "config/draupnir",
+                "config/coturn", "config/secrets"):
+        for root, _dirs, names in os.walk(os.path.join(instance, top)):
+            for n in names:
+                if n.endswith(".tmp"):
+                    continue
+                path = os.path.join(root, n)
+                try:
+                    with open(path, "rb") as f:
+                        files[os.path.relpath(path, instance)] = f.read()
+                except OSError:
+                    pass
+    for rel, text in rendered.items():
+        files[rel] = text.encode("utf-8")
+    out = {}
+    for svc, deps in CONFIG_DEPS.items():
+        h = hashlib.sha256()
+        for rel in sorted(files):
+            if any(rel == d or (d.endswith("/") and rel.startswith(d)) for d in deps):
+                h.update(rel.encode() + b"\0" + files[rel] + b"\0")
+        out[f"CONFIG_HASH_{svc}"] = h.hexdigest()[:16]
+    return out
+
+
 def main(argv: List[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--templates", required=True)
@@ -326,14 +376,13 @@ def main(argv: List[str]) -> int:
         return 0
 
     changed = []
-    for template, output, mode, condition in OUTPUTS:
-        if condition and not truthy(values.get(condition)):
-            continue
-        src = os.path.join(args.templates, template)
-        with open(src, encoding="utf-8") as f:
-            text = render_text(f.read(), values, template)
-        if write(os.path.join(args.instance, output), text, mode, args.dry_run):
-            changed.append(output)
+    rendered: Dict[str, str] = {}
+    for output, content in USER_FILES:
+        path = os.path.join(args.instance, output)
+        if not os.path.exists(path):
+            rendered[output] = content
+            write(path, content, 0o644, args.dry_run)
+            changed.append(output + " (created for your own settings)")
     for name, key in SECRET_FILES:
         if not values.get(key):
             raise SystemExit(f"secrets.env: {key} is missing (run `lattice-server install` to generate it)")
@@ -344,13 +393,21 @@ def main(argv: List[str]) -> int:
             content += "\n"
         # Readable inside the containers (they run as different users); the instance directory
         # itself is 0700, so nobody else on the host can reach these files.
+        rendered[f"config/secrets/{name}"] = content
         if write(os.path.join(args.instance, "config", "secrets", name), content, 0o644, args.dry_run):
             changed.append(f"config/secrets/{name}")
-    for output, content in USER_FILES:
-        path = os.path.join(args.instance, output)
-        if not os.path.exists(path):
-            write(path, content, 0o644, args.dry_run)
-            changed.append(output + " (created for your own settings)")
+    # compose.yaml last: it carries the hashes of the other files
+    for template, output, mode, condition in OUTPUTS[1:] + OUTPUTS[:1]:
+        if condition and not truthy(values.get(condition)):
+            continue
+        if output == "compose.yaml":
+            values.update(config_hashes(args.instance, rendered))
+        src = os.path.join(args.templates, template)
+        with open(src, encoding="utf-8") as f:
+            text = render_text(f.read(), values, template)
+        rendered[output] = text
+        if write(os.path.join(args.instance, output), text, mode, args.dry_run):
+            changed.append(output)
     for c in changed:
         print(("would write " if args.dry_run else "wrote ") + c)
     if not changed:

@@ -7,7 +7,7 @@ http:
     # .well-known/matrix/{server,client,support}: discovery for clients and other servers
     wellknown:
       rule: "(${WELLKNOWN_HOSTS_RULE}) && PathPrefix(`/.well-known/matrix/`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: wellknown
       middlewares: [security-headers]
       tls: ${ROUTER_TLS}
@@ -17,7 +17,7 @@ http:
     apex:
       rule: "Host(`${DOMAIN}`)"
       priority: 1
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: wellknown
       middlewares: [security-headers]
       tls: ${ROUTER_TLS}
@@ -26,7 +26,7 @@ http:
     # Matrix Authentication Service: sign-in, registration, account page (/auth)
     mas:
       rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/auth`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: mas
       middlewares: [security-headers]
       tls: ${ROUTER_TLS}
@@ -35,7 +35,7 @@ http:
     mas-compat:
       rule: "Host(`${MATRIX_HOST}`) && PathRegexp(`^/_matrix/client/[^/]+/(login|logout|refresh)`)"
       priority: 1000
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: mas
       middlewares: [mas-prefix]
       tls: ${ROUTER_TLS}
@@ -43,7 +43,7 @@ http:
     # Synapse: client and federation API on 443 (no port 8448)
     synapse:
       rule: "Host(`${MATRIX_HOST}`) && (PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`))"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: synapse
       tls: ${ROUTER_TLS}
 #%if ADMIN_UI_ENABLED
@@ -51,13 +51,13 @@ http:
     # Synapse's admin API, for the admin UI (needs an admin's token, which only MAS issues)
     synapse-admin:
       rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/_synapse/admin`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: synapse
       tls: ${ROUTER_TLS}
 
     ketesa:
       rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/admin`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: ketesa
       middlewares: [admin-slash, admin-strip, security-headers]
       tls: ${ROUTER_TLS}
@@ -66,7 +66,7 @@ http:
     # MatrixRTC Authorization Service (lk-jwt-service): the livekit_service_url of the transport
     lk-jwt-service:
       rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/livekit-jwt-service`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: lk-jwt-service
       middlewares: [lk-jwt-strip]
       tls: ${ROUTER_TLS}
@@ -74,7 +74,7 @@ http:
     # LiveKit SFU signalling (WebSocket); media itself goes to the UDP/TCP ports directly
     livekit:
       rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/livekit-server`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: livekit
       middlewares: [livekit-strip]
       tls: ${ROUTER_TLS}
@@ -83,7 +83,7 @@ http:
     # ntfy: UnifiedPush distributor for Lattice for Android, and its Matrix push gateway
     ntfy:
       rule: "Host(`${NTFY_HOST}`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: ntfy
       tls: ${ROUTER_TLS}
 #%endif
@@ -91,7 +91,7 @@ http:
 
     element-web:
       rule: "Host(`${WEB_HOST}`)"
-      entryPoints: [websecure]
+      entryPoints: [${HTTPS_ENTRYPOINTS}]
       service: element-web
       tls: ${ROUTER_TLS}
 #%endif

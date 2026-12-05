@@ -94,7 +94,10 @@ Open these in the firewall, and forward them on a home router:
 | 443 | UDP | only with HTTP/3 on (`HTTP3_ENABLED=yes`) |
 | 3479, 49160–49200 | UDP/TCP | only with coturn on |
 
-All port numbers can be changed in `settings.env`.
+All port numbers can be changed in `settings.env`. Behind another reverse proxy that owns 443
+(it forwards to `HTTPS_PORT`), Traefik also listens on 443 inside its Docker network, not
+published, so that services which look up `https://<domain>/.well-known` the standard way,
+such as lk-jwt-service checking a caller over federation, still reach it.
 
 ## Quick start (10 minutes)
 
@@ -221,9 +224,10 @@ effort:
 - **Updating is one command.**
 
   ```sh
-  lattice-server check-updates   # newest stable releases, with release-note links; changes nothing
-  lattice-server update          # dump the databases, bump the pins, pull, restart, run the doctor
-  lattice-server rollback        # back to the pins of before the last update
+  lattice-server check-updates     # newest stable releases, with release-note links; changes nothing
+  lattice-server update --dry-run  # what update would change; changes nothing
+  lattice-server update            # dump the databases, bump the pins, pull, restart, run the doctor
+  lattice-server rollback          # back to the pins of before the last update
   ```
 
   `update` looks up each project's newest stable release (GitHub releases, or the registry for
@@ -243,8 +247,9 @@ effort:
      changes if the dump fails),
   3. bumps only the patch-level pins whose images exist, pulls and restarts,
   4. runs the doctor again: if the server does not come up, or the doctor reports a failure
-     that was not there before, it rolls back to the previous pins on its own, and restores the
-     databases too if the previous versions no longer start,
+     that was not there before, it rolls back to the previous pins on its own (and restores the
+     databases too if the previous versions no longer start), then runs the doctor once more
+     and logs whether the server is as it was,
   5. logs every step to `auto-patch.log` in the instance directory (and the journal), keeps
      the five newest dumps, and records the remaining minor and major updates for
      `lattice-server status`.
@@ -293,6 +298,10 @@ your own settings, media, certificates and the state of ntfy and Draupnir. **It 
 secret**: keep it as private as the server and copy it off the machine. Without
 `secrets.env` (Synapse's signing key above all) a restored server cannot federate as before.
 
+Run as root, or as a member of the `docker` group: files that belong to the containers'
+users (Synapse's are uid 991) are then packed and unpacked in a short-lived container, with
+their owners kept.
+
 `restore` puts the files back, starts PostgreSQL with fresh databases (UTF-8, C collation, as
 Synapse requires), restores both dumps and empties `e2e_one_time_keys_json`, so that clients
 upload new one-time keys instead of reusing ones that were handed out after the dump.
@@ -308,7 +317,9 @@ nothing overwrites them:
   password recovery; the file has a commented example.
 - **Compose**: `compose.override.yaml` (resource limits, extra services, other volumes).
 - **Traefik**: another `*.yml` in `config/traefik/dynamic/`.
-- **Everything the installer asked**: `settings.env`, then `lattice-server apply`. A few more
+- **Everything the installer asked**: `settings.env`, then `lattice-server apply`. `apply`
+  restarts exactly the services whose configuration changed (each carries a hash of its files
+  in a label), and nothing when nothing changed. A few more
   switches live there: `NTFY_PRIVATE=yes` (ntfy for accounts only; UnifiedPush keeps working),
   `HTTP3_ENABLED`, `RTC_ADVERTISE_STABLE=yes` (also advertise the stable `m.livekit` transport;
   off because Lattice for Android picks the first transport), `MAX_UPLOAD_MB`, ports,
@@ -333,7 +344,24 @@ of people watching (today the apps carry their own default). Set `EGRESS_BUDGET_
 the key from a coming release on; other clients ignore it.
 
 Test mode: `--self-signed` (`TLS_MODE=selfsigned`) makes a self-signed certificate and lets the
-services accept each other's. Apps do not trust it; use it on a test machine only.
+services accept each other's. Apps do not trust it; use it on a test machine only. A complete
+test server on a machine that runs other things, with a made-up domain, on loopback, and on
+ports that are free:
+
+```sh
+lattice-server --dir ~/lattice-test install --non-interactive --self-signed \
+  --set DOMAIN=lattice.test --set SERVE_APEX=yes --set COMPOSE_PROJECT=lattice-test \
+  --set BIND_IP=127.0.0.1 --set PUBLIC_IPV4=127.0.0.1 \
+  --set HTTP_PORT=28080 --set HTTPS_PORT=28443 --set TURN_TLS_PORT=25349 \
+  --set TURN_UDP_PORT=23478 --set LIVEKIT_TCP_PORT=27881 --set LIVEKIT_UDP_PORT=27882 \
+  --set TURN_RELAY_START=31000 --set TURN_RELAY_END=31019
+lattice-server --dir ~/lattice-test doctor --local --deep   # no DNS needed
+lattice-server --dir ~/lattice-test down                    # stop it
+sudo rm -rf ~/lattice-test     # its data belongs to the containers' users (Synapse: uid 991)
+```
+
+`doctor --local` resolves the server's names to `BIND_IP` itself; for curl use
+`--resolve matrix.lattice.test:28443:127.0.0.1`.
 
 ## Two ways to run it: Compose or the playbook
 

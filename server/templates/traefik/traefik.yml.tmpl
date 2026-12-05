@@ -38,6 +38,26 @@ entryPoints:
       respondingTimeouts:
         # Long enough for a large upload over a slow line (the default is 60 s).
         readTimeout: 1h
+#%if HTTPS_INTERNAL_443
+
+  # HTTPS_PORT is not 443: the same routes also on 443 inside the Docker network only (not
+  # published), for services that look up https://${DOMAIN}/.well-known the standard way, such
+  # as lk-jwt-service verifying a caller's OpenID token over federation.
+  websecure-internal:
+    address: ":443"
+    http:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: true
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    transport:
+      respondingTimeouts:
+        readTimeout: 1h
+#%endif
 
   # TURN over TLS for LiveKit: Traefik terminates TLS with the same certificate and passes
   # plain TCP on to LiveKit's TURN server (turn.external_tls in livekit.yaml).

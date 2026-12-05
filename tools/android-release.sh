@@ -56,11 +56,9 @@
 #     "sha256": "<of the APK, hex>",
 #     "notes": "<plain text shown in the app>"
 #   }
-# The releases stay in the repository c4g7-dev/InterCom, under its old name: the installed
-# apps up to 26.11.1-intercom.14 accept only download addresses below
-# https://github.com/c4g7-dev/InterCom/releases/download/, and GitHub's API gives a renamed
-# repository's files under its new name, so a rename would cut every one of them off from
-# updates. From 26.11.1-intercom.15 on the app also accepts c4g7-dev/Lattice.
+# The releases are in c4g7-dev/Lattice, called c4g7-dev/InterCom until 26.11.1-intercom.20
+# (GitHub forwards the old address). From 26.11.1-intercom.15 on the app accepts both names;
+# 26.11.1-intercom.14 and older accept only the old one and find no update since the rename.
 #
 # The app lists the repository's releases, takes the tags android-v<version> (not drafts; pre-
 # releases only on request), orders them by the version in the tag and reads this file of the

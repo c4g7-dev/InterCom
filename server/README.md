@@ -6,7 +6,7 @@ calls and 1440p screen share over LiveKit, TURN for strict networks, and push no
 for Lattice for Android without Google services.
 
 ```sh
-git clone https://github.com/c4g7-dev/InterCom.git && cd InterCom/server
+git clone https://github.com/c4g7-dev/Lattice.git && cd Lattice/server
 sudo ./lattice-server install
 ```
 
@@ -105,8 +105,8 @@ such as lk-jwt-service checking a caller over federation, still reach it.
 2. On the server:
 
    ```sh
-   git clone https://github.com/c4g7-dev/InterCom.git
-   cd InterCom/server
+   git clone https://github.com/c4g7-dev/Lattice.git
+   cd Lattice/server
    sudo ./lattice-server install
    ```
 

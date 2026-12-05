@@ -6,6 +6,5 @@ Draft entry for <https://matrix.org/ecosystem/clients/>, to be submitted as a pu
 smoothly. Feature values follow Element Web / Desktop's entry, since Lattice keeps all of
 Element's features; maturity is "Alpha" until then. Not submitted yet.
 
-The repository in `repo` and the download links keep the name the app had before
-(`c4g7-dev/InterCom`) until it is renamed to `c4g7-dev/Lattice`; see
-[UPDATES.md](../../UPDATES.md#from-intercom-to-lattice) for when. Change them here then.
+The repository was renamed from `c4g7-dev/InterCom` to `c4g7-dev/Lattice` after
+1.12.36-intercom.20; `repo` and the download links use the new name.

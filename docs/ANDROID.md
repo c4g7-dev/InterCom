@@ -2,7 +2,7 @@
 
 Lattice for Android is based on [Element X Android](https://github.com/element-hq/element-x-android)
 26.11.1. It is released together with the desktop app, as `android-v…` entries on the
-[releases page](https://github.com/c4g7-dev/InterCom/releases), and installs next to Element X
+[releases page](https://github.com/c4g7-dev/Lattice/releases), and installs next to Element X
 without sharing data with it.
 
 It was called InterCom for Android up to 26.11.1-intercom.14. [The same app under a new
@@ -180,7 +180,7 @@ It answers with the installer's code, for instance `INSTALL_FAILED_NO_MATCHING_A
 phone), `INSTALL_FAILED_INSUFFICIENT_STORAGE`, `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (another
 key), `INSTALL_FAILED_VERSION_DOWNGRADE` or `INSTALL_PARSE_FAILED_NO_CERTIFICATES`. Please put
 that line, the phone and its Android version into an
-[issue](https://github.com/c4g7-dev/InterCom/issues).
+[issue](https://github.com/c4g7-dev/Lattice/issues).
 
 ## Known limitations
 
@@ -213,15 +213,14 @@ that line, the phone and its Android version into an
   be set up again. New sign-ins show "Lattice" as the client's name on the server. The version
   still reads `26.11.1-intercom.<n>`, and `adb logcat -s InterComCall matrix-rtc InterCom` still
   names the logs.
-- **The releases** are still at `github.com/c4g7-dev/InterCom`, and each carries the APK twice,
-  as `Lattice-Android-…` and as `InterCom-Android-…`. InterCom 26.11.1-intercom.14 and older
-  take a release only if it has the APK under the old name, named by `android-update.json`, at
-  an address below `https://github.com/c4g7-dev/InterCom/releases/download/`. GitHub answers
-  for a renamed repository under its new name, which those versions would refuse, so the
-  repository keeps its name until they are gone. From 26.11.1-intercom.15 on the app accepts
-  both names of the APK and both `c4g7-dev/InterCom` and `c4g7-dev/Lattice`, so that the
-  repository can be renamed then without cutting anybody off. More in
-  [UPDATES.md](UPDATES.md#from-intercom-to-lattice).
+- **The releases** are at `github.com/c4g7-dev/Lattice`, called `c4g7-dev/InterCom` until
+  26.11.1-intercom.20 (GitHub forwards the old address), and each carries the APK twice, as
+  `Lattice-Android-…` and as `InterCom-Android-…`. From 26.11.1-intercom.15 on the app accepts
+  both names of the APK and both names of the repository, which is what made the rename
+  possible. InterCom 26.11.1-intercom.14 and older accept only addresses below
+  `https://github.com/c4g7-dev/InterCom/releases/download/`, which GitHub no longer gives: they
+  find no update any more and have to be updated once by hand, by installing the APK of a newer
+  release. More in [UPDATES.md](UPDATES.md#from-intercom-to-lattice).
 
 ## Source
 

@@ -22,7 +22,7 @@ must sit next to each other, as they do in this repository.
 ## Get the source
 
 ```sh
-git clone --recurse-submodules https://github.com/c4g7-dev/InterCom.git
+git clone --recurse-submodules https://github.com/c4g7-dev/Lattice.git
 cd Lattice
 ```
 
@@ -199,9 +199,10 @@ The APK has two names since the app is called Lattice (26.11.1-intercom.15). 26.
 and older take a release only if it has `InterCom-Android-<app version>-arm64-v8a.apk`, if
 `apk` in `android-update.json` is that name, and if the files' addresses begin with
 `https://github.com/c4g7-dev/InterCom/releases/download/`; so the file keeps being published
-under the old name, the manifest keeps naming it (the script checks that), and this repository
-keeps its name. Later versions take the file `apk` names, under either name, from this
-repository or from `c4g7-dev/Lattice` (`ReleaseSelector.DOWNLOAD_PREFIXES` and `apkNames`).
+under the old name and the manifest keeps naming it (the script checks that). Since the rename of
+this repository to `c4g7-dev/Lattice` those versions find no update any more; later versions
+take the file `apk` names, under either name, from either name of the repository
+(`ReleaseSelector.DOWNLOAD_PREFIXES` and `apkNames`).
 
 26.11.1-intercom.7 and older read a revision of one digit only: they do not see a tag such as
 `android-v26.11.1-intercom.14`. `tools/android-release.sh 26.11.1-intercom.14 --bridge

@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/c4g7-dev/InterCom/releases/latest"><img src="https://img.shields.io/github/v/release/c4g7-dev/InterCom?filter=v*&label=Desktop&labelColor=101013&color=6875f5" alt="Newest desktop release"></a>
-  <a href="https://github.com/c4g7-dev/InterCom/releases?q=Android&expanded=true"><img src="https://img.shields.io/github/v/release/c4g7-dev/InterCom?filter=android-v*&label=Android&labelColor=101013&color=6875f5" alt="Newest Android release"></a>
+  <a href="https://github.com/c4g7-dev/Lattice/releases/latest"><img src="https://img.shields.io/github/v/release/c4g7-dev/Lattice?filter=v*&label=Desktop&labelColor=101013&color=6875f5" alt="Newest desktop release"></a>
+  <a href="https://github.com/c4g7-dev/Lattice/releases?q=Android&expanded=true"><img src="https://img.shields.io/github/v/release/c4g7-dev/Lattice?filter=android-v*&label=Android&labelColor=101013&color=6875f5" alt="Newest Android release"></a>
   <img src="https://img.shields.io/badge/Linux-x64-6875f5?labelColor=101013" alt="Linux x64">
   <img src="https://img.shields.io/badge/Windows-x64-6875f5?labelColor=101013" alt="Windows x64">
   <img src="https://img.shields.io/badge/Android-arm64-6875f5?labelColor=101013" alt="Android arm64">
@@ -34,8 +34,8 @@ project, not affiliated with or endorsed by Element.
 > [!NOTE]
 > **Lattice was called InterCom** up to desktop 1.12.35-intercom.14. An installed InterCom
 > updates itself to Lattice and keeps its profile and sign-in. Version numbers (`…-intercom.N`)
-> and, for now, this repository keep the old name; it moves to `c4g7-dev/Lattice` once the
-> installs out there can follow it. [Why, and what an update changes](docs/UPDATES.md#from-intercom-to-lattice).
+> keep the old name. This repository was `c4g7-dev/InterCom` until 1.12.36-intercom.20; GitHub
+> forwards the old address. [Why, and what an update changes](docs/UPDATES.md#from-intercom-to-lattice).
 
 ## A look
 
@@ -214,7 +214,7 @@ Every change, with screenshots and the release that brought it:
 ## Download
 
 Desktop and Android are released together, each as a release of its own with the same revision.
-On the [releases page](https://github.com/c4g7-dev/InterCom/releases) their titles start with
+On the [releases page](https://github.com/c4g7-dev/Lattice/releases) their titles start with
 **[Desktop]** or **[Android]**.
 
 | | Platform | File | How |
@@ -388,7 +388,7 @@ Lattice is an independent community fork, published as is.
 </details>
 
 Bugs in Lattice's changes belong in this repository's
-[issues](https://github.com/c4g7-dev/InterCom/issues), not upstream.
+[issues](https://github.com/c4g7-dev/Lattice/issues), not upstream.
 
 ## Documentation
 

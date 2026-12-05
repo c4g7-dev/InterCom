@@ -33,7 +33,7 @@ name until the installs out there are 1.12.35-intercom.15 or newer
 5. **Screenshots** in `docs/images/` for what looks different: new ones, or the old ones
    replaced. Taken from the real interface with made-up people on `example.org` only, never
    from a real account. Look at each before committing it. Pictures in the changelog are linked
-   by the tag (`https://raw.githubusercontent.com/c4g7-dev/InterCom/v<version>/docs/images/…`),
+   by the tag (`https://raw.githubusercontent.com/c4g7-dev/Lattice/v<version>/docs/images/…`),
    so that old notes keep their pictures.
 6. Everything is committed: this repository on `main`, the forks on `intercom`.
 

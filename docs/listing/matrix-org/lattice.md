@@ -5,7 +5,7 @@ title = "Lattice"
 thumbnail = "lattice.svg"
 maintainer = "c4g7-dev"
 maturity = "Alpha"
-repo = "https://github.com/c4g7-dev/InterCom"
+repo = "https://github.com/c4g7-dev/Lattice"
 licence = "AGPL-3.0-only"
 featured = false
 good_for = "Friends and small communities who want Discord-style voice channels and sharp screen sharing on their own server"
@@ -28,8 +28,8 @@ voip_matrixrtc = "supported"
 sliding_sync = "unknown"
 
 [extra.packages]
-windows_installer = "https://github.com/c4g7-dev/InterCom/releases/latest"
-other_linux_link = "https://github.com/c4g7-dev/InterCom/releases/latest"
+windows_installer = "https://github.com/c4g7-dev/Lattice/releases/latest"
+other_linux_link = "https://github.com/c4g7-dev/Lattice/releases/latest"
 +++
 
 A desktop (and Android) client based on Element with Discord-style text and voice channels,

@@ -4,7 +4,7 @@
 > itself to Lattice like to any other release and keeps its profile, its sign-in and its settings:
 > see [From InterCom to Lattice](#from-intercom-to-lattice).
 
-Both apps update themselves from the [releases of this repository](https://github.com/c4g7-dev/InterCom/releases).
+Both apps update themselves from the [releases of this repository](https://github.com/c4g7-dev/Lattice/releases).
 The desktop releases are tagged `v<version>`, the Android ones `android-v<version>`; each app
 takes only its own. Drafts are never offered, pre-releases only where asked for.
 
@@ -182,7 +182,7 @@ shortcut file, so its tooltip says "InterCom" until you unpin it and pin Lattice
 you added to a shortcut (`--profile`, `--hidden`) are kept. The installer was built and its
 script read line by line, but it could not be run where the release was made: if a shortcut is
 left behind under the old name, delete it by hand and
-[say so](https://github.com/c4g7-dev/InterCom/issues).
+[say so](https://github.com/c4g7-dev/Lattice/issues).
 
 **Your own desktop entry on Linux.** The archive has no desktop entry; one you wrote keeps
 working. To see the new name and icon in your launcher, change its `Name=` and point `Icon=` to
@@ -191,14 +191,14 @@ working. To see the new name and icon in your launcher, change its `Name=` and p
 **The tray icon on Linux** is the mark alone in white, as panels show their other icons. On a
 light panel, start Lattice with `INTERCOM_TRAY_ICON=colour` for the app's icon instead.
 
-**The repository** is still `github.com/c4g7-dev/InterCom`, and stays so for some releases:
-installs up to 1.12.35-intercom.14 take a release's files only from addresses under that name,
-and GitHub's API names them under the new name once a repository is renamed, redirects or not,
-so a rename now would cut every one of those installs off from updates. From
-1.12.35-intercom.15 on, the app takes a release's files and pages under
-`github.com/c4g7-dev/Lattice` as well (it goes on asking under the old name, which GitHub
-redirects after a rename). The rename is therefore safe once the installs out there are .15 or
-newer: after a few releases, not before. The same holds for the Android app. The forks with the
+**The repository** is `github.com/c4g7-dev/Lattice` since 5 December 2026, after
+1.12.36-intercom.20; it was `github.com/c4g7-dev/InterCom` before, and GitHub forwards every
+old address (the page, the API, the feed, the downloads). Once a repository is renamed, GitHub's
+API names a release's files under the new name. From 1.12.35-intercom.15 on, the app takes a
+release's files and pages under either name, so .15 and newer go on updating; from .21 on it
+asks under the new name itself. Installs up to 1.12.35-intercom.14 take files only from
+addresses under the old name: they find no update any more, and have to be updated once by
+hand, by installing a newer release. The same holds for the Android app. The forks with the
 code were renamed right away (`lattice-element-web` and so on, see the
 [README](../README.md#where-the-code-is)): nothing is downloaded from them.
 
@@ -296,11 +296,9 @@ release carries the APK twice, as `Lattice-Android-<version>-arm64-v8a.apk` and 
 `InterCom-Android-<version>-arm64-v8a.apk`, both in `SHA256SUMS`, and `android-update.json`
 names the second: InterCom 26.11.1-intercom.14 and older take a release only if it has the APK
 under the old name, named by that file, at an address below
-`https://github.com/c4g7-dev/InterCom/releases/download/`. That last rule is why this repository
-keeps its name: GitHub's API gives the files of a renamed repository under its new name, and
-those versions would refuse every one of them and never find a release again. From
-26.11.1-intercom.15 on the app takes the APK under either name (the one `android-update.json`
-states, otherwise the first that `SHA256SUMS` lists) and files below `c4g7-dev/InterCom` or
-`c4g7-dev/Lattice`, so the repository can be renamed once the installs are 26.11.1-intercom.15
-or newer. Both rules are tests of the updater (`ReleaseSelectorTest`), the old versions' among
+`https://github.com/c4g7-dev/InterCom/releases/download/`. That last rule is why the repository
+kept its old name until after 26.11.1-intercom.20: GitHub's API gives the files of a renamed
+repository under its new name, which those versions refuse. From 26.11.1-intercom.15 on the app
+takes the APK under either name (the one `android-update.json` states, otherwise the first that
+`SHA256SUMS` lists) and files below `c4g7-dev/Lattice` or `c4g7-dev/InterCom`. Both rules are tests of the updater (`ReleaseSelectorTest`), the old versions' among
 them.

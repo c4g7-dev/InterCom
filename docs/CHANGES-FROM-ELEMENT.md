@@ -263,7 +263,7 @@ The pictures are drawn from the app's own previews, with made-up people and text
 | Mark as read | From the chat list, a chat's settings and a notification: the read receipt only, so the "new messages" line and the jump to it come back at the old place; in the chat: the line only, so the chat can stay unread in the list | Both, everywhere: the read receipt and the fully-read marker (`m.fully_read`) on the newest message | A.16 |
 | A camera that cannot be used | Shown as off | The camera with a **red badge** when its permission was refused (a tap asks again or leads to the settings) or the phone has none | A.15 |
 | Connecting and speaking | "Connecting…"; a microphone beside the name | The icon's ring of dots while a call connects; three moving bars beside the name of who speaks | A.15 |
-| Release files | — | The APK as `Lattice-Android-…` and as `InterCom-Android-…`, which the versions before the new name look for; the updater takes either, from `c4g7-dev/InterCom` or `c4g7-dev/Lattice` | A.15 |
+| Release files | — | The APK as `Lattice-Android-…` and as `InterCom-Android-…`, which the versions before the new name look for; the updater takes either, from `c4g7-dev/Lattice` or its old name `c4g7-dev/InterCom` | A.15 |
 | Call transport | Native calls (off by default) take the first advertised transport | Publishes on the advertised transport that has a JWT service (`livekit_service_url`) | A.7 |
 | Logs | — | Call logs mirrored to logcat without secrets (`adb logcat -s InterComCall matrix-rtc InterCom`); Developer options → *Share logs* | A.7 |
 

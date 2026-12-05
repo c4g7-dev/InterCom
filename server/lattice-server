@@ -23,7 +23,8 @@ ASSUME_YES=0
 SETTINGS_KEYS=(
     DOMAIN MATRIX_HOST SERVE_APEX ADMIN_USER ACME_EMAIL TLS_MODE REGISTRATION FEDERATION_ENABLED
     NTFY_ENABLED NTFY_HOST NTFY_PRIVATE WEB_ENABLED WEB_HOST ADMIN_UI_ENABLED DRAUPNIR_ENABLED
-    COTURN_ENABLED HTTP3_ENABLED RTC_ADVERTISE_STABLE MAX_UPLOAD_MB PUBLIC_IPV4 LOCAL_IPV4
+    COTURN_ENABLED HTTP3_ENABLED RTC_ADVERTISE_STABLE MAX_UPLOAD_MB UPLINK_MBPS EGRESS_BUDGET_MBPS
+    PUBLIC_IPV4 LOCAL_IPV4
     LATTICE_SUBNET LATTICE_MTU HTTP_PORT HTTPS_PORT TURN_TLS_PORT TURN_UDP_PORT LIVEKIT_TCP_PORT
     LIVEKIT_UDP_PORT TURN_RELAY_START TURN_RELAY_END COTURN_PORT COTURN_RELAY_START COTURN_RELAY_END
     BIND_IP COMPOSE_PROJECT
@@ -116,6 +117,14 @@ read_env() {
 rand_hex() { openssl rand -hex "$1"; }
 rand_password() { openssl rand -base64 18 | tr '+/' '-_' | tr -d '=\n'; }
 
+# A ULID (the form MAS wants for client IDs): 48 bits of time, 80 random bits, Crockford base32
+new_ulid() {
+    python3 -c 'import os, time
+A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+n = (int(time.time() * 1000) << 80) | int.from_bytes(os.urandom(10), "big")
+print("".join(A[(n >> (5 * i)) & 31] for i in reversed(range(26))))'
+}
+
 valid_hostname() {
     [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]]
 }
@@ -129,6 +138,19 @@ compose() {
 }
 
 mas_cli() { compose exec -T mas /usr/local/bin/mas-cli "$@"; }
+
+# mas_admin 'ACTION FIELDS' (JSON members, without braces): accounts and registration tokens
+# through MAS's admin API. The request, passwords included, goes over standard input into
+# lib/mas_admin.py running in the Synapse container: never onto a command line.
+# Every value put into the JSON comes from a restricted character set (user names are checked,
+# passwords and tokens are base64url or hex).
+mas_admin() {
+    local fields="$1" script
+    script="$(cat "$LIB/mas_admin.py")"
+    printf '{"client_id": "%s", "client_secret": "%s", "token_url": "http://mas:8080/auth/oauth2/token", "api": "http://mas:8081", %s}' \
+        "${SEC[MAS_ADMIN_CLIENT_ID]}" "${SEC[MAS_ADMIN_CLIENT_SECRET]}" "$fields" |
+        compose exec -T synapse python -c "$script"
+}
 
 load_instance() {
     [[ -f "$DIR/settings.env" ]] || die "no Lattice Server in $DIR (run: lattice-server install, or pass --dir)"
@@ -324,6 +346,38 @@ collect_settings() {
         die "PUBLIC_IPV4 ${S[PUBLIC_IPV4]} is not an IPv4 address"
     fi
 
+    say ""
+    say "The SFU sends every stream to every viewer, so the server's upload bandwidth limits"
+    say "calls. Lattice plans screen shares with 80 % of it (published in .well-known)."
+    while :; do
+        ask UPLINK_MBPS "Upload bandwidth of this server in Mbit/s" "$(setting UPLINK_MBPS 100)"
+        [[ "${S[UPLINK_MBPS]}" =~ ^[1-9][0-9]{0,5}$ ]] && break
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "UPLINK_MBPS must be a whole number of Mbit/s"
+        say "A whole number, e.g. 100 or 1000."
+    done
+    S[EGRESS_BUDGET_MBPS]="$(setting EGRESS_BUDGET_MBPS)"  # empty: 80 % of UPLINK_MBPS
+
+    say ""
+    say "Behind strict firewalls, calls go through LiveKit's TURN relay, one UDP port per"
+    say "connection. More ports serve more such people at once; each published port costs Docker a"
+    say "little memory and start-up time."
+    local relay
+    while :; do
+        ask relay_range "TURN relay ports (UDP range)" "$(setting TURN_RELAY_START 30000)-$(setting TURN_RELAY_END 30199)"
+        relay="${S[relay_range]}"
+        unset 'S[relay_range]'
+        if [[ "$relay" =~ ^([0-9]{4,5})-([0-9]{4,5})$ ]]; then
+            local first=$((10#${BASH_REMATCH[1]})) last=$((10#${BASH_REMATCH[2]}))
+            if ((first >= 1024 && first <= last && last <= 65535)); then
+                S[TURN_RELAY_START]="$first"
+                S[TURN_RELAY_END]="$last"
+                break
+            fi
+        fi
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "TURN_RELAY_START/TURN_RELAY_END must form a range within 1024-65535"
+        say "A range like 30000-30199."
+    done
+
     S[TLS_MODE]="$(setting TLS_MODE letsencrypt)"
     S[NTFY_PRIVATE]="$(setting NTFY_PRIVATE no)"
     S[HTTP3_ENABLED]="$(setting HTTP3_ENABLED no)"
@@ -335,7 +389,7 @@ collect_settings() {
     fi
     local kv
     for kv in HTTP_PORT=80 HTTPS_PORT=443 TURN_TLS_PORT=5349 TURN_UDP_PORT=3478 LIVEKIT_TCP_PORT=7881 \
-        LIVEKIT_UDP_PORT=7882 TURN_RELAY_START=30000 TURN_RELAY_END=30020 COTURN_PORT=3479 \
+        LIVEKIT_UDP_PORT=7882 COTURN_PORT=3479 \
         COTURN_RELAY_START=49160 COTURN_RELAY_END=49200 COMPOSE_PROJECT=lattice-server BIND_IP=; do
         S[${kv%%=*}]="$(setting "${kv%%=*}" "${kv#*=}")"
     done
@@ -388,6 +442,8 @@ generate_secrets() {
     gen TURN_SHARED_SECRET rand_hex 32
     gen LK_JWT_AS_TOKEN rand_hex 32
     gen LK_JWT_HS_TOKEN rand_hex 32
+    gen MAS_ADMIN_CLIENT_ID new_ulid
+    gen MAS_ADMIN_CLIENT_SECRET rand_hex 32
     gen DRAUPNIR_PASSWORD rand_hex 24
     gen ADMIN_INITIAL_PASSWORD rand_password
 
@@ -451,7 +507,9 @@ selfsigned_cert() {
 }
 
 render() {
-    python3 "$LIB/render.py" --templates "$TEMPLATES" --instance "$DIR" "$@" | sed 's/^/    /'
+    local rc=0
+    python3 "$LIB/render.py" --templates "$TEMPLATES" --instance "$DIR" "$@" | sed 's/^/    /' || rc=$?
+    ((rc == 0)) || return "$rc"
     # Containers run as their own users: generated config is world-readable inside a 0700 directory
     if [[ " $* " != *" --dry-run "* ]]; then
         find "$DIR/config" -type d -exec chmod 755 {} +
@@ -488,22 +546,24 @@ local_url() {  # what the server answers on its own HTTPS port, ignoring DNS
         "https://$host$(https_suffix)$path"
 }
 
-wait_ready() {
+wait_ready_rc() {  # wait_ready_rc SECONDS: 0 once Synapse and MAS answer, 1 after SECONDS
     local host deadline
     host="$(setting MATRIX_HOST)"
     deadline=$((SECONDS + ${1:-300}))
-    printf '    waiting for Synapse and MAS '
     until local_url "$host" /_matrix/client/versions >/dev/null 2>&1 &&
         local_url "$host" /auth/.well-known/openid-configuration >/dev/null 2>&1; do
-        if ((SECONDS > deadline)); then
-            echo
-            compose ps
-            die "the server did not come up in time; see: lattice-server logs synapse (or mas, traefik)"
-        fi
-        printf '.'
+        ((SECONDS > deadline)) && return 1
         sleep 3
     done
-    echo
+    return 0
+}
+
+wait_ready() {
+    say "waiting for Synapse and MAS ..."
+    if ! wait_ready_rc "${1:-300}"; then
+        compose ps
+        die "the server did not come up in time; see: lattice-server logs synapse (or mas, traefik)"
+    fi
     ok "Synapse and Matrix Authentication Service answer"
 }
 
@@ -520,11 +580,18 @@ create_admin() {
     [[ -f "$DIR/.state/admin-created" ]] && return 0
     step "Creating the admin account @$user:$(setting DOMAIN)"
     pw="${SEC[ADMIN_INITIAL_PASSWORD]}"
-    if mas_cli manage register-user --yes "$user" --admin --password "$pw" --ignore-password-complexity 2>&1 | sed 's/^/    /'; then
+    local out
+    if out="$(mas_admin "\"action\": \"user\", \"username\": \"$user\", \"password\": \"$pw\", \"admin\": true")"; then
         touch "$DIR/.state/admin-created"
-        ok "admin account created"
+        if [[ "$out" == *'"created": true'* ]]; then
+            ok "admin account created"
+        else
+            ok "@$user existed already: made admin, password left unchanged"
+            touch "$DIR/.state/admin-existed"
+        fi
     else
-        warn "could not create @$user (does it exist already?); try: lattice-server user add $user --admin"
+        warn "could not create @$user: $out"
+        say "Try again with: lattice-server user add $user --admin"
     fi
 }
 
@@ -533,7 +600,7 @@ create_first_token() {
     [[ -f "$DIR/.state/first-token" ]] && return 0
     local token
     token="$(rand_hex 12)"
-    if mas_cli manage issue-user-registration-token --token "$token" --usage-limit 10 >/dev/null 2>&1; then
+    if mas_admin "\"action\": \"token\", \"token\": \"$token\", \"usage_limit\": 10" >/dev/null; then
         echo "$token" >"$DIR/.state/first-token"
         chmod 600 "$DIR/.state/first-token"
         ok "registration token created (10 sign-ups)"
@@ -545,8 +612,7 @@ create_first_token() {
 create_draupnir_user() {
     is_yes "$(setting DRAUPNIR_ENABLED no)" || return 0
     [[ -f "$DIR/.state/draupnir-created" ]] && return 0
-    if mas_cli manage register-user --yes draupnir --no-admin --display-name Draupnir \
-        --password "${SEC[DRAUPNIR_PASSWORD]}" --ignore-password-complexity >/dev/null 2>&1; then
+    if mas_admin "\"action\": \"user\", \"username\": \"draupnir\", \"displayname\": \"Draupnir\", \"password\": \"${SEC[DRAUPNIR_PASSWORD]}\", \"reset_password\": true, \"admin\": false" >/dev/null; then
         touch "$DIR/.state/draupnir-created"
         compose restart draupnir >/dev/null
         ok "account @draupnir created; the bot invites @$(setting ADMIN_USER):$(setting DOMAIN) to its management room"
@@ -586,7 +652,7 @@ print_summary() {
     step "Done"
     say "Homeserver:        $(setting DOMAIN)   (apps find $url by themselves)"
     say "Admin:             @$(setting ADMIN_USER):$(setting DOMAIN)"
-    if [[ -f "$DIR/.state/admin-created" ]]; then
+    if [[ -f "$DIR/.state/admin-created" && ! -f "$DIR/.state/admin-existed" ]]; then
         say "Initial password:  ${SEC[ADMIN_INITIAL_PASSWORD]}"
         say "                   (change it at $url/auth/account/ ; it is also in secrets.env)"
     fi
@@ -594,6 +660,7 @@ print_summary() {
     [[ -f "$DIR/.state/first-token" ]] && say "Registration token: $(cat "$DIR/.state/first-token")   (10 sign-ups; more: lattice-server token)"
     is_yes "$(setting NTFY_ENABLED)" && say "Push (ntfy):       https://$(setting NTFY_HOST)$(https_suffix)  (in the ntfy app: default server)"
     is_yes "$(setting WEB_ENABLED)" && say "Web client:        https://$(setting WEB_HOST)$(https_suffix)"
+    say "Call budget:       $(python3 "$LIB/render.py" --templates "$TEMPLATES" --instance "$DIR" --print-value EGRESS_BUDGET_MBPS) Mbit/s for screen shares (io.lattice.media in .well-known)"
     is_yes "$(setting ADMIN_UI_ENABLED)" && say "Admin interface:   $url/admin/"
     say ""
     say "Check everything from outside: lattice-server doctor   (or server/doctor $(setting DOMAIN) on any machine)"
@@ -703,6 +770,7 @@ cmd_apply() {
     load_instance
     check_docker_access
     step "Applying settings and templates"
+    generate_secrets
     sync_pins
     selfsigned_cert
     render
@@ -713,7 +781,10 @@ cmd_apply() {
 
 cmd_render() {
     load_instance
-    sync_pins
+    if [[ " $* " != *" --dry-run "* ]]; then
+        generate_secrets
+        sync_pins
+    fi
     render "$@"
 }
 
@@ -737,7 +808,15 @@ cmd_doctor() {
     is_yes "$(setting FEDERATION_ENABLED yes)" || args+=(--no-federation)
     [[ -n "$(setting PUBLIC_IPV4)" ]] && args+=(--public-ip "$(setting PUBLIC_IPV4)")
     [[ "$(setting TLS_MODE)" == selfsigned ]] && args+=(--insecure)
-    ((local_only)) && args+=(--resolve-all 127.0.0.1)
+    if ((local_only)); then
+        # This server's own names point at this machine; anything else (a website serving
+        # .well-known for the domain) is looked up as usual
+        local here="${S[BIND_IP]:-127.0.0.1}" name
+        for name in "$(setting MATRIX_HOST)" "$(setting NTFY_HOST)" "$(setting WEB_HOST)"; do
+            [[ -n "$name" ]] && args+=(--resolve "$name:$here")
+        done
+        is_yes "$(setting SERVE_APEX)" && args+=(--resolve "$(setting DOMAIN):$here")
+    fi
     if ((deep)); then
         # A short-lived session of the admin, ended again by the doctor
         token="$(mas_cli manage issue-compatibility-token "$(setting ADMIN_USER admin)" 2>&1 |
@@ -754,20 +833,24 @@ cmd_user() {
     shift || true
     case "$sub" in
         add)
-            local name="${1-}" admin=--no-admin pw
+            local name="${1-}" admin=false pw out
             [[ -n "$name" ]] || die "usage: lattice-server user add NAME [--admin]"
             valid_localpart "$name" || die "user names may hold a-z, 0-9 and ._=-/+ only"
-            [[ "${2-}" == --admin ]] && admin=--admin
+            [[ "${2-}" == --admin ]] && admin=true
             pw="$(rand_password)"
-            mas_cli manage register-user --yes "$name" "$admin" --password "$pw" --ignore-password-complexity >/dev/null
-            ok "created @$name:$(setting DOMAIN)$([[ $admin == --admin ]] && echo ' (admin)')"
+            out="$(mas_admin "\"action\": \"user\", \"username\": \"$name\", \"password\": \"$pw\", \"admin\": $admin")" ||
+                die "could not create @$name: $out"
+            [[ "$out" == *'"created": true'* ]] || die "@$name exists already (new password: lattice-server user password $name)"
+            ok "created @$name:$(setting DOMAIN)$([[ $admin == true ]] && echo ' (admin)')"
             say "Password: $pw   (shown once; the user changes it at https://$(setting MATRIX_HOST)$(https_suffix)/auth/account/)"
             ;;
         password)
-            local name="${1-}" pw
+            local name="${1-}" pw out
             [[ -n "$name" ]] || die "usage: lattice-server user password NAME"
+            valid_localpart "$name" || die "user names may hold a-z, 0-9 and ._=-/+ only"
             pw="$(rand_password)"
-            mas_cli manage set-password "$name" "$pw" --ignore-complexity >/dev/null
+            out="$(mas_admin "\"action\": \"password\", \"username\": \"$name\", \"password\": \"$pw\"")" ||
+                die "could not set the password of @$name: $out"
             ok "new password for @$name:$(setting DOMAIN): $pw"
             ;;
         lock) mas_cli manage lock-user "${1:?usage: lattice-server user lock NAME}" ;;
@@ -778,7 +861,7 @@ cmd_user() {
 
 cmd_token() {
     load_instance
-    local uses=1 days="" token args=()
+    local uses=1 days="" token fields out
     while (($#)); do
         case "$1" in
             --uses) uses="$2"; shift ;;
@@ -788,10 +871,11 @@ cmd_token() {
         shift
     done
     [[ "$uses" =~ ^[0-9]+$ ]] || die "--uses expects a number"
+    [[ -z "$days" || "$days" =~ ^[0-9]+$ ]] || die "--days expects a number"
     token="$(rand_hex 12)"
-    args=(--token "$token" --usage-limit "$uses")
-    [[ -n "$days" ]] && args+=(--expires-in "$((days * 86400))")
-    mas_cli manage issue-user-registration-token "${args[@]}" >/dev/null
+    fields="\"action\": \"token\", \"token\": \"$token\", \"usage_limit\": $uses"
+    [[ -n "$days" ]] && fields+=", \"expires_at\": \"$(date -u -d "+$days days" '+%Y-%m-%dT%H:%M:%SZ')\""
+    out="$(mas_admin "$fields")" || die "could not create the token: $out"
     ok "registration token: $token  ($uses sign-up(s)$([[ -n $days ]] && echo ", valid $days days"))"
     say "Sign up at https://$(setting MATRIX_HOST)$(https_suffix)/auth/register or in Lattice with this token."
 }
@@ -844,6 +928,7 @@ dump_databases() {  # dump_databases TARGET_DIR
 cmd_update() {
     load_instance
     check_docker_access
+    take_lock
     local args=() rc=0 stamp repo_pins=0
     while (($#)); do
         case "$1" in
@@ -900,9 +985,141 @@ cmd_update() {
     fi
 }
 
+# One update at a time (manual or automatic)
+take_lock() {
+    mkdir -p "$DIR/.state"
+    exec 9>"$DIR/.state/update.lock"
+    if have flock && ! flock -n 9; then
+        die "another update of this server is running"
+    fi
+}
+
+# --- automatic patch updates (opt-in: lattice-server timer enable --auto-patch)
+
+alog() {  # a line for the journal (or cron mail) and for auto-patch.log in the instance
+    local line
+    line="$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*"
+    printf '%s\n' "$line"
+    printf '%s\n' "$line" >>"$DIR/auto-patch.log"
+}
+
+# Checks that failed after an update but not before it (one per line)
+new_failures() {
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+def failed(path):
+    try:
+        with open(path) as f:
+            return json.load(f)["failed"]
+    except (OSError, ValueError, KeyError):
+        return None
+before, after = failed(sys.argv[1]), failed(sys.argv[2])
+if after is None:
+    print("the doctor did not finish")
+else:
+    for check in after:
+        if check not in (before or []):
+            print(check)
+PY
+}
+
+# Back to the versions of before the automatic update; if those no longer start (a database
+# migrated forward), the databases of before the update come back too.
+auto_rollback() {
+    local work="$1" stamp="$2" rc=0
+    alog "rolling back to the previous versions"
+    cp "$work/versions.env" "$DIR/versions.env"
+    "$SELF" --dir "$DIR" apply >>"$DIR/auto-patch.log" 2>&1 || rc=$?
+    if ((rc == 0)); then
+        alog "rolled back: the server runs its previous versions again"
+        return 0
+    fi
+    alog "the previous versions do not start either: restoring the databases of before the update"
+    rc=0
+    "$SELF" --dir "$DIR" --yes restore-db "$DIR/backups/pre-update-$stamp" >>"$DIR/auto-patch.log" 2>&1 || rc=$?
+    if ((rc == 0)); then
+        alog "rolled back, databases included (changes since $stamp UTC are lost)"
+    else
+        alog "ROLLBACK FAILED: the server needs attention: see $DIR/auto-patch.log;"
+        alog "  dumps: $DIR/backups/pre-update-$stamp, previous pins: $work/versions.env"
+    fi
+}
+
+cmd_auto_patch() {
+    load_instance
+    check_docker_access
+    take_lock
+    ASSUME_YES=1
+    local stamp work rc=0 out fails line
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    work="$DIR/.state/auto-patch-$stamp"
+    mkdir -p "$work"
+    alog "auto-patch: looking for patch-level updates"
+    out="$(python3 "$LIB/versions.py" check --patch-only --file "$DIR/versions.env" 2>&1)" || rc=$?
+    case "$rc" in
+        0)
+            alog "auto-patch: nothing to install"
+            "$SELF" --dir "$DIR" check-updates --quiet >/dev/null 2>&1 || true
+            rm -rf "$work"
+            return 0
+            ;;
+        10) ;;
+        2) alog "auto-patch: some look-ups failed, going on with what was found" ;;
+        *) alog "auto-patch: the version check failed: $out"; exit 1 ;;
+    esac
+    if ! grep -q -- ' -> ' <<<"$out"; then
+        alog "auto-patch: nothing to install"
+        exit "$rc"
+    fi
+    while IFS= read -r line; do alog "  $line"; done < <(grep -- ' -> ' <<<"$out")
+
+    # 1. The doctor's view before (failures that exist already do not count against the update)
+    "$SELF" --dir "$DIR" doctor --local --no-color --report "$work/before.json" >"$work/doctor-before.txt" 2>&1 || true
+    # 2. Safety copies: the pins and both databases
+    cp "$DIR/versions.env" "$work/versions.env"
+    snapshot_versions "$stamp" before-update
+    if ! dump_databases "$DIR/backups/pre-update-$stamp" >>"$DIR/auto-patch.log" 2>&1; then
+        alog "auto-patch: the database dump failed; nothing was changed"
+        exit 1
+    fi
+    alog "databases dumped to $DIR/backups/pre-update-$stamp"
+    # 3. New pins (only tags that exist in their registry)
+    rc=0
+    python3 "$LIB/versions.py" bump --patch-only --file "$DIR/versions.env" >>"$DIR/auto-patch.log" 2>&1 || rc=$?
+    if cmp -s "$work/versions.env" "$DIR/versions.env"; then
+        alog "auto-patch: no new image published yet; nothing was changed"
+        exit 0
+    fi
+    # 4. Pull, restart, wait
+    rc=0
+    "$SELF" --dir "$DIR" apply >>"$DIR/auto-patch.log" 2>&1 || rc=$?
+    if ((rc != 0)); then
+        alog "auto-patch: the new versions did not come up"
+        auto_rollback "$work" "$stamp"
+        exit 1
+    fi
+    # 5. The doctor again: any new failure undoes the update
+    "$SELF" --dir "$DIR" doctor --local --no-color --report "$work/after.json" >"$work/doctor-after.txt" 2>&1 || true
+    fails="$(new_failures "$work/before.json" "$work/after.json")"
+    if [[ -n "$fails" ]]; then
+        alog "auto-patch: the doctor found new failures after the update:"
+        while IFS= read -r line; do alog "  FAIL $line"; done <<<"$fails"
+        auto_rollback "$work" "$stamp"
+        exit 1
+    fi
+    alog "auto-patch: done, the doctor finds nothing new"
+    rm -f "$DIR/.state/updates-available"
+    # Keep the newest five pre-update dumps
+    find "$DIR/backups" -maxdepth 1 -type d -name 'pre-update-*' | sort | head -n -5 | xargs -r rm -rf
+    find "$DIR/.state" -maxdepth 1 -type d -name 'auto-patch-*' | sort | head -n -5 | xargs -r rm -rf
+    # Report what remains for a manual update (new minor and major versions)
+    "$SELF" --dir "$DIR" check-updates --quiet >/dev/null 2>&1 || true
+}
+
 cmd_rollback() {
     load_instance
     check_docker_access
+    take_lock
     local last stamp
     last="$(find "$DIR/versions.history" -name '*-before-update.env' -printf '%f\n' 2>/dev/null | sort | tail -n1)"
     [[ -n "$last" ]] || die "no earlier versions in $DIR/versions.history"
@@ -923,21 +1140,31 @@ cmd_rollback() {
 }
 
 cmd_timer() {
-    local action="${1-status}" unit=lattice-server-check-updates
+    local action="${1-status}" unit=lattice-server-check-updates job="check-updates --quiet"
+    local what="look for new upstream releases (reports only, changes nothing)"
     case "$action" in
         enable)
             [[ $EUID -eq 0 ]] || die "run with sudo"
             load_instance
+            case "${2-}" in
+                "") ;;
+                --auto-patch)
+                    job="auto-patch"
+                    what="install patch-level updates (dump, update, doctor, roll back on new failures)"
+                    ;;
+                *) die "usage: lattice-server timer enable [--auto-patch]" ;;
+            esac
             if have systemctl && [[ -d /run/systemd/system ]]; then
                 cat >/etc/systemd/system/$unit.service <<EOF
 [Unit]
-Description=Lattice Server: look for new upstream releases (reports only, changes nothing)
-After=network-online.target
+Description=Lattice Server: $what
+After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart="$SELF" --dir "$DIR" check-updates --quiet
+TimeoutStartSec=2h
+ExecStart="$SELF" --dir "$DIR" $job
 EOF
                 cat >/etc/systemd/system/$unit.timer <<EOF
 [Unit]
@@ -954,11 +1181,12 @@ EOF
                 chmod 644 /etc/systemd/system/$unit.service /etc/systemd/system/$unit.timer
                 systemctl daemon-reload
                 systemctl enable --now $unit.timer
-                ok "weekly check enabled; results: journalctl -u $unit, and lattice-server status"
+                ok "weekly: $what"
+                say "results: journalctl -u $unit, lattice-server status$([[ $job == auto-patch ]] && echo ", $DIR/auto-patch.log")"
             else
-                printf '#!/bin/sh\nexec %q --dir %q check-updates --quiet\n' "$SELF" "$DIR" >/etc/cron.weekly/$unit
+                printf '#!/bin/sh\nexec %q --dir %q %s\n' "$SELF" "$DIR" "$job" >/etc/cron.weekly/$unit
                 chmod 755 /etc/cron.weekly/$unit
-                ok "weekly check enabled in /etc/cron.weekly/$unit"
+                ok "weekly in /etc/cron.weekly/$unit: $what"
             fi
             ;;
         disable)
@@ -974,13 +1202,18 @@ EOF
         status)
             if have systemctl && [[ -f /etc/systemd/system/$unit.timer ]]; then
                 systemctl list-timers $unit.timer --no-pager
+                if grep -q 'auto-patch' /etc/systemd/system/$unit.service; then
+                    say "mode: automatic patch updates"
+                else
+                    say "mode: report only"
+                fi
             elif [[ -f /etc/cron.weekly/$unit ]]; then
                 say "enabled via /etc/cron.weekly/$unit"
             else
                 say "not enabled (lattice-server timer enable)"
             fi
             ;;
-        *) die "usage: lattice-server timer enable|disable|status" ;;
+        *) die "usage: lattice-server timer enable [--auto-patch] | disable | status" ;;
     esac
 }
 
@@ -1076,6 +1309,11 @@ cmd_restore() {
 cmd_status() {
     load_instance
     compose ps
+    if [[ -f "$DIR/auto-patch.log" ]]; then
+        echo
+        echo "Last automatic patch updates ($DIR/auto-patch.log):"
+        grep 'auto-patch:\|rolled back\|ROLLBACK' "$DIR/auto-patch.log" | tail -n 5 | sed 's/^/  /'
+    fi
     if [[ -f "$DIR/.state/updates-available" ]]; then
         echo
         echo "Updates available (checked $(head -n1 "$DIR/.state/updates-available")):"
@@ -1116,7 +1354,11 @@ Staying current
   update [--allow-major] [--only KEYS] [--repo-pins]
                                 back up the databases, bump the pins, pull, restart, run the doctor
   rollback                      back to the versions before the last update
-  timer enable|disable|status   weekly check-updates (systemd timer, or cron)
+  auto-patch                    patch-level updates only, unattended: dump, update, doctor,
+                                automatic rollback on new failures; logs to auto-patch.log
+  timer enable [--auto-patch] | disable | status
+                                weekly check-updates (systemd timer, or cron); with
+                                --auto-patch it runs auto-patch instead (opt-in)
 
 Backups
   backup [--no-media]     databases + settings, secrets, media and state in one archive
@@ -1164,6 +1406,7 @@ main() {
         check-updates) cmd_check_updates "$@" ;;
         update) cmd_update "$@" ;;
         rollback) cmd_rollback ;;
+        auto-patch) cmd_auto_patch ;;
         timer) cmd_timer "$@" ;;
         backup) cmd_backup "$@" ;;
         restore) cmd_restore "$@" ;;

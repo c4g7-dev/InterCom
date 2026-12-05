@@ -44,6 +44,7 @@ class Report:
     def __init__(self, color: bool):
         self.color = color
         self.counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "INFO": 0}
+        self.lines: List[Dict[str, str]] = []
 
     def _tag(self, kind: str) -> str:
         if not self.color:
@@ -53,6 +54,7 @@ class Report:
 
     def line(self, kind: str, what: str, detail: str = "", fix: str = "") -> None:
         self.counts[kind] += 1
+        self.lines.append({"result": kind, "check": what, "detail": detail})
         text = f"  {self._tag(kind)}  {what}"
         if detail:
             text += f": {detail}"
@@ -701,6 +703,8 @@ def main(argv: List[str]) -> int:
                    help="use IP for HOST instead of DNS (repeatable)")
     p.add_argument("--resolve-all", metavar="IP", help="use IP for every name (test setups)")
     p.add_argument("--no-color", action="store_true")
+    p.add_argument("--report", metavar="FILE",
+                   help="also write the results as JSON (lattice-server compares them around updates)")
     a = p.parse_args(argv)
 
     global _RESOLVE_ALL
@@ -724,6 +728,10 @@ def main(argv: List[str]) -> int:
         d.logout()
     c = report.counts
     print(f"\n{c['PASS']} passed, {c['WARN']} warnings, {c['FAIL']} failed")
+    if a.report:
+        with open(a.report, "w", encoding="utf-8") as f:
+            json.dump({"counts": c, "failed": [x["check"] for x in report.lines if x["result"] == "FAIL"],
+                       "lines": report.lines}, f, indent=1)
     return 1 if c["FAIL"] else 0
 
 

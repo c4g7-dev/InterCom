@@ -41,7 +41,7 @@ pinned to a released version, and one command moves the pins to the newest relea
 | Push | [ntfy](https://ntfy.sh/) | The UnifiedPush distributor and Matrix push gateway of Lattice for Android |
 | Front door | [Traefik](https://traefik.io/) | TLS from Let's Encrypt, routing, TURN over TLS on its own port |
 | Discovery | nginx | `/.well-known/matrix/{server,client,support}` |
-| Optional | [Element Web](https://github.com/element-hq/element-web), [Ketesa](https://github.com/etkecc/ketesa) (admin UI), [Draupnir](https://github.com/the-draupnir-project/Draupnir) (moderation), [coturn](https://github.com/coturn/coturn) (legacy one-to-one calls of other apps) | Asked during install, off by default |
+| Optional | [Element Web](https://github.com/element-hq/element-web) (upstream for now: a Lattice web image follows after the next upstream sync), [Ketesa](https://github.com/etkecc/ketesa) (admin UI), [Draupnir](https://github.com/the-draupnir-project/Draupnir) (moderation), [coturn](https://github.com/coturn/coturn) (legacy one-to-one calls of other apps) | Asked during install, off by default |
 
 Tuned for Lattice out of the box: MatrixRTC transports and `rtc_foci` discovery, delayed events
 and sticky events (call memberships), the rate limits calls need, 512 MB uploads (Traefik's
@@ -90,7 +90,7 @@ Open these in the firewall, and forward them on a home router:
 | 3478 | UDP | TURN and STUN (LiveKit) |
 | 7881 | TCP | LiveKit media over TCP |
 | 7882 | UDP | LiveKit media (all calls share this one port) |
-| 30000–30020 | UDP | TURN relay (LiveKit) |
+| 30000–30199 | UDP | TURN relay (LiveKit); the range is asked during install |
 | 443 | UDP | only with HTTP/3 on (`HTTP3_ENABLED=yes`) |
 | 3479, 49160–49200 | UDP/TCP | only with coturn on |
 
@@ -110,7 +110,8 @@ All port numbers can be changed in `settings.env`.
    (Only `server/` is needed: the app's code lives in submodules that are not checked out.)
 
 3. Answer the questions: your domain, the admin's name, whether `example.org` points here,
-   sign-up mode, ntfy, the optional parts and the public IP. Every question has a default.
+   sign-up mode, ntfy, the optional parts, the public IP, the server's upload bandwidth and
+   the TURN relay ports. Every question has a default.
 4. The installer starts everything and prints the admin's initial password, a registration
    token, the URLs and the result of each step.
 5. In Lattice (desktop or Android), sign in with homeserver `example.org`. Change the admin's
@@ -135,13 +136,19 @@ sudo ./lattice-server install --non-interactive \
 2. Writes your answers to `/opt/lattice-server/settings.env`.
 3. Generates every secret **locally with OpenSSL's random generator**, once: database
    passwords, Synapse's signing key, MAS's encryption secret and RSA and EC signing keys, the
-   LiveKit API secret, application service tokens, the admin's initial password. They go to
+   LiveKit API secret, application service tokens, the client secret of lattice-server's own
+   MAS admin client, the admin's initial password. They go to
    `secrets.env` (mode 600) and nowhere else; the files Docker mounts are rendered from it.
    Running the installer again keeps them.
 4. Copies the pinned versions (`versions.env`) and renders the configuration from
    [`templates/`](templates).
 5. Pulls the images, starts the stack, waits until Synapse and MAS answer.
-6. Creates the admin account (through MAS) and a registration token for 10 sign-ups.
+6. Creates the admin account and a registration token for 10 sign-ups through MAS's
+   [admin API](https://element-hq.github.io/matrix-authentication-service/topics/admin-api.html),
+   with a client of its own (client credentials, `urn:mas:admin`). The request travels over
+   standard input into a helper inside the Synapse container, so no password or token ever
+   appears on a command line where `ps` could show it. The admin API listens only on MAS's
+   internal port; Traefik does not route to it.
 7. Prints the DNS records, the ports, the URLs and how to check the server.
 
 Running `install` again is safe: it asks again with your previous answers as defaults, keeps
@@ -227,6 +234,23 @@ effort:
   reading their notes; `--only SYNAPSE_IMAGE,MAS_IMAGE` limits it to some parts.
 - **A weekly check**, report only: `sudo lattice-server timer enable` installs a systemd timer
   (or a cron job) that runs `check-updates`; `lattice-server status` then shows what is new.
+- **Automatic patch updates, opt-in**: `sudo lattice-server timer enable --auto-patch` makes
+  the weekly run `lattice-server auto-patch` instead. It installs only patch-level releases:
+  the same major.minor (for PostgreSQL, whose x.y releases are its bug-fix releases, the same
+  major). Each run:
+  1. runs the doctor and keeps its results,
+  2. keeps the current pins and dumps both databases (`backups/pre-update-<time>/`; nothing
+     changes if the dump fails),
+  3. bumps only the patch-level pins whose images exist, pulls and restarts,
+  4. runs the doctor again: if the server does not come up, or the doctor reports a failure
+     that was not there before, it rolls back to the previous pins on its own, and restores the
+     databases too if the previous versions no longer start,
+  5. logs every step to `auto-patch.log` in the instance directory (and the journal), keeps
+     the five newest dumps, and records the remaining minor and major updates for
+     `lattice-server status`.
+
+  New minor and major versions always wait for `lattice-server update`. A run that rolled back
+  exits with an error, so `systemctl --failed` shows it.
 - **Lattice's own changes** arrive with `git pull` in the clone, then `lattice-server apply`.
   Pins of a newer clone can be taken over with `lattice-server update --repo-pins`.
 - **In this repository**, `server/tools/bump-pins` reports newer releases, `--write` bumps
@@ -288,7 +312,25 @@ nothing overwrites them:
   switches live there: `NTFY_PRIVATE=yes` (ntfy for accounts only; UnifiedPush keeps working),
   `HTTP3_ENABLED`, `RTC_ADVERTISE_STABLE=yes` (also advertise the stable `m.livekit` transport;
   off because Lattice for Android picks the first transport), `MAX_UPLOAD_MB`, ports,
-  `BIND_IP`, `LATTICE_MTU`.
+  `BIND_IP`, `LATTICE_MTU`, `UPLINK_MBPS` and `EGRESS_BUDGET_MBPS` (see below).
+
+### Call budget: `io.lattice.media` in `.well-known`
+
+How much a screen share may cost the server is a question of its upload bandwidth, which only
+the server's owner knows. The installer asks for it (`UPLINK_MBPS`, default 100) and publishes
+80 % of it in `https://<domain>/.well-known/matrix/client`:
+
+```json
+"io.lattice.media": {
+  "server_egress_budget_mbps": 80
+}
+```
+
+`server_egress_budget_mbps` is the total the SFU may send for one screen share, to all
+viewers together; Lattice uses it to choose the share's bitrate and resolution for the number
+of people watching (today the apps carry their own default). Set `EGRESS_BUDGET_MBPS` in
+`settings.env` to publish a different value, then `lattice-server apply`. Lattice's apps read
+the key from a coming release on; other clients ignore it.
 
 Test mode: `--self-signed` (`TLS_MODE=selfsigned`) makes a self-signed certificate and lets the
 services accept each other's. Apps do not trust it; use it on a test machine only.
@@ -349,7 +391,7 @@ Internet ──► Traefik ─┬─ matrix.example.org/_matrix ─────�
                       ├─ /livekit-server (WebSocket) ────────► LiveKit
                       ├─ /.well-known/matrix ────────────────► nginx
                       └─ ntfy.example.org ───────────────────► ntfy
-Media:  clients ──► :7882/udp, :7881/tcp, :3478/udp (TURN), :30000-30020/udp ──► LiveKit
+Media:  clients ──► :7882/udp, :7881/tcp, :3478/udp (TURN), :30000-30199/udp ──► LiveKit
 ```
 
 - The services share one private Docker network with a fixed subnet. Traefik has a fixed
@@ -366,19 +408,23 @@ Media:  clients ──► :7882/udp, :7881/tcp, :3478/udp (TURN), :30000-30020/u
 
 ## Limits and open points
 
-- **Egress budget**: Lattice's share quality budget (`media_quality.server_egress_budget_mbps`)
-  is a client setting of Element Call; there is no server-side key for it yet. The server's
-  share is the codecs and the uplink.
+- **Call budget**: the server publishes it (`io.lattice.media`, see
+  [above](#call-budget-iolatticemedia-in-well-known)); Lattice's apps read it from a coming
+  release on.
 - **Voice channels** are created by the apps (a room with the call type). Lattice Server does
   not create a starter space.
 - **IPv4 for media**: LiveKit announces the IPv4 address you give (or discovers it); IPv6-only
   clients use TURN.
-- **TURN relay range** is 21 UDP ports, enough for a small server. Widen
-  `TURN_RELAY_START`/`TURN_RELAY_END` for more simultaneous relayed users.
-- **The admin's initial password** passes once through `mas-cli`'s command line on the server.
-  Change it after the first sign-in.
-- **Element Web**, not a Lattice web build, is what the optional web client runs: there is no
-  published Lattice web image yet.
+- **TURN relay range**: 200 UDP ports by default (30000–30199), asked during install. Docker
+  publishes every port of the range separately; with its default userland proxy that is one
+  small `docker-proxy` process per port, which costs some memory and start-up time. On a very
+  small machine choose a narrower range, or set `"userland-proxy": false` in
+  `/etc/docker/daemon.json`.
+- **Element Web**, not a Lattice web build, is what the optional web client runs. A Lattice
+  web image follows after the next upstream sync of the web fork; the switch will be one pin.
+- **Playbook variant, account creation**: `lattice-playbook user` hands the password to Ansible
+  in a mode-600 file, but upstream's `register-user` task then passes it to `mas-cli` on the
+  server's command line. The Compose variant never does.
 
 ## Licences
 

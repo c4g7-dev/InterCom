@@ -18,11 +18,14 @@ http:
         - name: assets
       binds:
         - address: "0.0.0.0:8080"
+    # Inside the internal network only (Traefik does not route to it): health, and the admin
+    # API that lattice-server uses to create accounts and registration tokens
     - name: internal
       resources:
         - name: health
+        - name: adminapi
       binds:
-        - address: "127.0.0.1:8081"
+        - address: "0.0.0.0:8081"
   # Traefik is the only proxy in front of MAS; it sits in this private range
   trusted_proxies:
     - ${LATTICE_SUBNET}
@@ -40,6 +43,18 @@ matrix:
   homeserver: "${DOMAIN}"
   endpoint: "http://synapse:8008"
   secret_file: /run/secrets/mas_matrix_secret
+
+# lattice-server's own client for the admin API (client credentials grant). Accounts are made
+# through it so that no password ever appears on a command line.
+clients:
+  - client_id: "${MAS_ADMIN_CLIENT_ID}"
+    client_auth_method: client_secret_basic
+    client_secret_file: /run/secrets/mas_admin_client_secret
+
+policy:
+  data:
+    admin_clients:
+      - "${MAS_ADMIN_CLIENT_ID}"
 
 secrets:
   encryption_file: /run/secrets/mas_encryption

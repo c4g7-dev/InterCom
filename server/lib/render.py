@@ -66,6 +66,7 @@ SECRET_FILES: List[Tuple[str, str]] = [
     ("mas_encryption", "MAS_ENCRYPTION_SECRET"),
     ("mas_rsa_key", "MAS_RSA_KEY_B64"),
     ("mas_ec_key", "MAS_EC_KEY_B64"),
+    ("mas_admin_client_secret", "MAS_ADMIN_CLIENT_SECRET"),
     ("livekit_secret", "LIVEKIT_API_SECRET"),
     ("turn_shared_secret", "TURN_SHARED_SECRET"),
 ]
@@ -204,6 +205,14 @@ def derive(v: Dict[str, str]) -> Dict[str, str]:
     d["RTC_TRANSPORTS_JSON"] = json.dumps(transports)
     d["RTC_FOCI_JSON"] = json.dumps([{"type": "livekit", "livekit_service_url": d["LK_JWT_PUBLIC_URL"]}])
 
+    # Calls: the share of the server's upload bandwidth Lattice clients may plan a screen share
+    # with (all viewers together). Lattice reads it from .well-known/matrix/client.
+    uplink = int(d.get("UPLINK_MBPS") or "100")
+    budget = int(d.get("EGRESS_BUDGET_MBPS") or max(1, uplink * 8 // 10))
+    d["UPLINK_MBPS"] = str(uplink)
+    d["EGRESS_BUDGET_MBPS"] = str(budget)
+    d["LATTICE_MEDIA_JSON"] = json.dumps({"server_egress_budget_mbps": budget})
+
     # Uploads
     mb = int(d.get("MAX_UPLOAD_MB") or "512")
     d["MAX_UPLOAD_MB"] = str(mb)
@@ -223,7 +232,10 @@ def derive(v: Dict[str, str]) -> Dict[str, str]:
     setdef(d, "LIVEKIT_TCP_PORT", "7881")
     setdef(d, "LIVEKIT_UDP_PORT", "7882")
     setdef(d, "TURN_RELAY_START", "30000")
-    setdef(d, "TURN_RELAY_END", "30020")
+    setdef(d, "TURN_RELAY_END", "30199")
+    start, end = int(d["TURN_RELAY_START"]), int(d["TURN_RELAY_END"])
+    if not 1024 <= start <= end <= 65535:
+        raise SystemExit("settings.env: TURN_RELAY_START..TURN_RELAY_END must be a range within 1024-65535")
     setdef(d, "COTURN_PORT", "3479")
     setdef(d, "COTURN_RELAY_START", "49160")
     setdef(d, "COTURN_RELAY_END", "49200")

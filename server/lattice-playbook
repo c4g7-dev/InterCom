@@ -103,11 +103,17 @@ cmd_install() {
 }
 
 cmd_user() {
-    local name="${1-}" admin=no pw
+    local name="${1-}" admin=no pw vars
     [[ -n "$name" ]] || die "usage: lattice-playbook user NAME [--admin]"
+    [[ "$name" =~ ^[a-z0-9._=/+-]+$ ]] || die "user names may hold a-z, 0-9 and ._=-/+ only"
     [[ "${2-}" == --admin ]] && admin=yes
     pw="$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=\n')"
-    ansible_playbook --tags=register-user --extra-vars="username=$name password=$pw admin=$admin"
+    # The password goes to Ansible in a mode-600 file, not on its command line
+    vars="$(mktemp)"
+    trap 'rm -f "$vars"' EXIT
+    printf '{"username": "%s", "password": "%s", "admin": "%s"}\n' "$name" "$pw" "$admin" >"$vars"
+    ansible_playbook --tags=register-user --extra-vars="@$vars"
+    rm -f "$vars"
     say "@$name:$(domain) created; password: $pw (change it in the account page)"
 }
 

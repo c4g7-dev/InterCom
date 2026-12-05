@@ -86,7 +86,7 @@ ${TRAEFIK_ALIASES_YAML}
     command: ["server"]
     environment:
       MAS_CONFIG: /config/config.yaml:/config/config.local.yaml
-    secrets: [mas_matrix_secret, mas_encryption, mas_rsa_key, mas_ec_key]
+    secrets: [mas_matrix_secret, mas_encryption, mas_rsa_key, mas_ec_key, mas_admin_client_secret]
     volumes:
       - ./config/mas:/config:ro
     depends_on:
@@ -240,6 +240,8 @@ secrets:
     file: ./config/secrets/mas_rsa_key
   mas_ec_key:
     file: ./config/secrets/mas_ec_key
+  mas_admin_client_secret:
+    file: ./config/secrets/mas_admin_client_secret
   livekit_secret:
     file: ./config/secrets/livekit_secret
   turn_shared_secret:

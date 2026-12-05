@@ -46,6 +46,10 @@ class Component:
     notes: str  # release notes URL, {tag} and {version} are filled in
     major_note: str = ""  # what a major upgrade needs
     hold_major: bool = True  # never cross a major version without --allow-major
+    # How many leading version numbers a patch-level update keeps (--patch-only, used by the
+    # automatic updates): 2 = same major.minor. PostgreSQL's x.y releases are its bug-fix
+    # releases within major x, so 1 there.
+    patch_parts: int = 2
 
 
 def _same(tag: str) -> str:
@@ -67,7 +71,8 @@ COMPONENTS: List[Component] = [
               "https://doc.traefik.io/traefik/migrate/v3/"),
     Component("POSTGRES_IMAGE", "PostgreSQL", "docker.io/library/postgres", "dockerhub:library/postgres",
               _same, r"^\d+\.\d+-alpine$", "https://www.postgresql.org/docs/release/{version}/",
-              "a new PostgreSQL major needs a dump and restore: see server/README.md, Updating"),
+              "a new PostgreSQL major needs a dump and restore: see server/README.md, Updating",
+              patch_parts=1),
     Component("SYNAPSE_IMAGE", "Synapse", "ghcr.io/element-hq/synapse", "github:element-hq/synapse",
               _same, r"^v\d+\.\d+\.\d+$", "https://github.com/element-hq/synapse/releases/tag/{tag}",
               "https://element-hq.github.io/synapse/latest/upgrade.html"),
@@ -139,17 +144,19 @@ def major(version: str) -> Tuple[int, ...]:
 # --------------------------------------------------------------------------------------------
 # Upstream lookups
 
-def latest_github(repo: str, tag_re: str, current: str, allow_major: bool) -> Tuple[str, Optional[str]]:
+def latest_github(repo: str, tag_re: str, current: str, allow_major: bool,
+                  patch_parts: Optional[int] = None) -> Tuple[str, Optional[str]]:
     """Newest stable release tag (not a pre-release or draft) on GitHub, and the newest across majors."""
     releases = _get_json(f"https://api.github.com/repos/{repo}/releases?per_page=50", _github_headers())
     tags = [r["tag_name"] for r in releases
             if not r.get("draft") and not r.get("prerelease") and re.match(tag_re, r["tag_name"])]
     if not tags:
         raise RuntimeError(f"no stable release found for {repo}")
-    return _pick(tags, current, allow_major)
+    return _pick(tags, current, allow_major, patch_parts)
 
 
-def latest_dockerhub(repo: str, tag_re: str, current: str, allow_major: bool) -> Tuple[str, Optional[str]]:
+def latest_dockerhub(repo: str, tag_re: str, current: str, allow_major: bool,
+                     patch_parts: Optional[int] = None) -> Tuple[str, Optional[str]]:
     """Newest tag on Docker Hub matching tag_re (Docker Hub has no notion of a release)."""
     tags: List[str] = []
     url: Optional[str] = f"https://hub.docker.com/v2/repositories/{repo}/tags?page_size=100&ordering=last_updated"
@@ -161,21 +168,29 @@ def latest_dockerhub(repo: str, tag_re: str, current: str, allow_major: bool) ->
         pages += 1
     if not tags:
         raise RuntimeError(f"no tag matching {tag_re} on Docker Hub for {repo}")
-    return _pick(tags, current, allow_major)
+    return _pick(tags, current, allow_major, patch_parts)
 
 
-def _pick(tags: List[str], current: str, allow_major: bool) -> Tuple[str, Optional[str]]:
-    """The newest tag within the current major (or overall with allow_major), and the overall newest."""
+def _pick(tags: List[str], current: str, allow_major: bool,
+          patch_parts: Optional[int] = None) -> Tuple[str, Optional[str]]:
+    """The newest tag within the current major (or overall with allow_major, or within the
+    current patch series with patch_parts), and the overall newest."""
     newest_overall = max(tags, key=numeric)
+    if patch_parts:
+        series = numeric(current)[:patch_parts]
+        same_series = [t for t in tags if numeric(t)[:patch_parts] == series]
+        return (max(same_series, key=numeric) if same_series else current), newest_overall
     same_major = [t for t in tags if major(t) == major(current)]
     if allow_major or not same_major:
         return newest_overall, newest_overall
     return max(same_major, key=numeric), newest_overall
 
 
-def upstream_latest(c: Component, current_image_tag: str, allow_major: bool) -> Tuple[str, str, Optional[str]]:
+def upstream_latest(c: Component, current_image_tag: str, allow_major: bool,
+                    patch_only: bool = False) -> Tuple[str, str, Optional[str]]:
     """Returns (upstream tag, image tag, newest image tag across majors)."""
     kind, repo = c.source.split(":", 1)
+    parts = c.patch_parts if patch_only else None
     # compare in upstream-tag terms
     current_upstream = current_image_tag
     if kind == "github":
@@ -183,9 +198,9 @@ def upstream_latest(c: Component, current_image_tag: str, allow_major: bool) -> 
             current_upstream = "v" + current_image_tag
         if c.to_image_tag is _coturn:
             current_upstream = "docker/" + current_image_tag
-        tag, overall = latest_github(repo, c.tag_re, current_upstream, allow_major)
+        tag, overall = latest_github(repo, c.tag_re, current_upstream, allow_major, parts)
     else:
-        tag, overall = latest_dockerhub(repo, c.tag_re, current_upstream, allow_major)
+        tag, overall = latest_dockerhub(repo, c.tag_re, current_upstream, allow_major, parts)
     return tag, c.to_image_tag(tag), (c.to_image_tag(overall) if overall else None)
 
 
@@ -265,7 +280,7 @@ def write_pins(path: str, changes: Dict[str, str]) -> Tuple[str, str]:
 # --------------------------------------------------------------------------------------------
 # Commands
 
-def survey(path: str, allow_major: bool, only: Optional[List[str]]):
+def survey(path: str, allow_major: bool, only: Optional[List[str]], patch_only: bool = False):
     pins = read_pins(path)
     rows = []
     failed = False
@@ -278,13 +293,17 @@ def survey(path: str, allow_major: bool, only: Optional[List[str]]):
             failed = True
             continue
         try:
-            up_tag, new_tag, overall = upstream_latest(c, current, allow_major)
+            up_tag, new_tag, overall = upstream_latest(c, current, allow_major, patch_only)
         except (urllib.error.URLError, OSError, RuntimeError, ValueError, KeyError) as e:
             rows.append((c, current, None, None, f"lookup failed: {e}"))
             failed = True
             continue
         note = ""
-        if overall and overall != new_tag and numeric(overall) > numeric(new_tag):
+        if patch_only:
+            if overall and numeric(overall) > numeric(new_tag):
+                note = f"newer release {overall} is not a patch update (lattice-server update)"
+        elif overall and overall != new_tag and numeric(overall) > numeric(new_tag) \
+                and major(overall) != major(new_tag):
             note = f"new major {overall} available (--allow-major; {c.major_note or 'read its release notes'})"
         if numeric(new_tag) < numeric(current):
             new_tag = current  # never go backwards (a pin newer than the newest release)
@@ -323,7 +342,7 @@ def print_rows(rows, as_json: bool) -> int:
 
 
 def cmd_check(args) -> int:
-    rows, failed = survey(args.file, args.allow_major, args.only)
+    rows, failed = survey(args.file, args.allow_major, args.only, args.patch_only)
     updates = print_rows(rows, args.json)
     if not args.json:
         print()
@@ -334,7 +353,7 @@ def cmd_check(args) -> int:
 
 
 def cmd_bump(args) -> int:
-    rows, failed = survey(args.file, args.allow_major, args.only)
+    rows, failed = survey(args.file, args.allow_major, args.only, args.patch_only)
     changes: Dict[str, str] = {}
     pins = read_pins(args.file)
     for c, current, new, up_tag, note in rows:
@@ -390,6 +409,8 @@ def main(argv: List[str]) -> int:
         if name != "verify":
             sp.add_argument("--allow-major", action="store_true", help="also cross major versions")
             sp.add_argument("--only", type=lambda s: s.split(","), help="comma-separated keys, e.g. SYNAPSE_IMAGE")
+            sp.add_argument("--patch-only", action="store_true",
+                            help="only patch-level updates (same major.minor; for PostgreSQL the same major)")
         if name == "check":
             sp.add_argument("--json", action="store_true")
         if name == "bump":

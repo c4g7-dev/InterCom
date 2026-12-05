@@ -106,6 +106,11 @@ stand-in, as there is no media server behind it. More, with every change:
 - Volume per person and per share from 0 to 200 %, with a limiter above 100 %, remembered
 - Mute and deafen for the whole app, with or without a call; Lattice's own sounds, ringtone
   included, or yours
+- Voice activity with a live meter and a sensitivity that follows the room's noise, or push to
+  talk on any key or mouse button, with a release delay and two quiet sounds of its own; from the
+  command line too, for a key that works in every window
+- Noise suppression *Off*, *Standard* (the browser's) or *Strong* (RNNoise 0.2, which takes out
+  keyboards, fans and voices in the background, for 20 ms of delay that only *Strong* costs)
 
 </details>
 
@@ -168,7 +173,7 @@ stand-in, as there is no media server behind it. More, with every change:
 | <img src="docs/images/brand/icons/audio.svg" width="20" alt=""> | **Share audio** (desktop) | None | Linux: PipeWire / PulseAudio outputs, mixed live; Windows: system sound |
 | <img src="docs/images/brand/icons/volume.svg" width="20" alt=""> | **Volume** | 0–100 % in a menu, forgotten | 0–200 % on the tile, +12 dB through a limiter, remembered |
 | <img src="docs/images/brand/icons/grid.svg" width="20" alt=""> | **Layouts and windows** | Grid and spotlight | Equal grid, click to focus, fullscreen and pop-out per tile, the call above the chat |
-| <img src="docs/images/brand/icons/voice.svg" width="20" alt=""> | **Voice** | Video rooms with a lobby; mute per call | Voice channels: one click, no ringing, who is in them; mute and deafen for the whole app, with shortcuts |
+| <img src="docs/images/brand/icons/voice.svg" width="20" alt=""> | **Voice** | Video rooms with a lobby; mute per call; the browser's noise suppression, on or off | Voice channels: one click, no ringing, who is in them; mute and deafen for the whole app, with shortcuts; voice activity or push to talk; RNNoise as *Strong* noise suppression |
 | <img src="docs/images/brand/icons/picture.svg" width="20" alt=""> | **Pictures and files** | A dialog per upload, one tile per picture | Attachments above the composer while you type; galleries with a lightbox; faster uploads |
 | <img src="docs/images/brand/icons/look.svg" width="20" alt=""> | **Look** | Element's themes | Near-black layers, one accent, no shadows, a Discord-like arrangement |
 | <img src="docs/images/brand/icons/desktop.svg" width="20" alt=""> | **Desktop app** | Squirrel updates on Windows and macOS | Self-updater on Linux and Windows that finds a release within minutes and shows what is new, call diagnostics, VA-API video on Linux |
@@ -224,6 +229,19 @@ they were before the rename.
   diagnostics.
 - `intercom --toggle-mute` (also `--toggle-deafen`, `--toggle-camera`, `--toggle-screenshare`,
   `--leave-call`) does the same from outside, for example from a Wayland compositor's key binding.
+- Push to talk (Settings → Voice & Video → *Input mode*) works with its key while Lattice has the
+  focus. For a key that works in every window, let the compositor run `intercom --ptt-down` when
+  it goes down and `intercom --ptt-up` when it comes up. In Hyprland, for the forward side button
+  of the mouse:
+
+  ```ini
+  bind  = , mouse:276, exec, intercom --ptt-down
+  bindr = , mouse:276, exec, intercom --ptt-up
+  ```
+
+  `mouse:275` is usually the back button (`wev` shows a button's number); a key is written as
+  for any bind (`bind = , F13, …`). With `bindn` and `bindrn` the key also reaches the window
+  that has the focus. Push to talk never unmutes: muted or deafened, the key sends nothing.
 - `--no-hw-video` turns off hardware video, `--enable-quic` turns HTTP/3 back on, `--profile
   <name>` uses a separate profile, `--help` lists the rest.
 
@@ -307,6 +325,15 @@ Lattice is an independent community fork, published as is.
 - On Samsung Galaxy phones, **Auto Blocker** blocks installing the APK and the app's own
   updates until it is switched off (Settings → Security and privacy → Auto Blocker). See
   [docs/ANDROID.md](docs/ANDROID.md#if-the-apk-does-not-install).
+- Push to talk outside Lattice's window needs the desktop to run `--ptt-down` and `--ptt-up`
+  (see the Quick start). Electron's global shortcuts only say that a key was pressed, never that
+  it was let go, so Lattice registers none for push to talk: on Windows it works while Lattice
+  has the focus, or with a tool that runs the two commands.
+- *Strong* noise suppression needs the microphone at 48 kHz, which is what the browser delivers
+  whenever echo cancellation is on (the default). With echo cancellation off and a microphone at
+  another rate, the settings say so and the browser's own suppression runs instead.
+- Voice activity, push to talk and *Strong* need a Chromium-based browser (the desktop app is
+  one): in Firefox and Safari the call sends the microphone as it is, and its settings say so.
 - Some names did not change with the app's: the profile directory, the executable (`intercom`,
   `InterCom.exe`), the `INTERCOM_…` environment variables and the version numbers. That is on
   purpose, see [docs/UPDATES.md](docs/UPDATES.md#from-intercom-to-lattice).

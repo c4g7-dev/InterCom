@@ -15,7 +15,7 @@ it comes from, which catches a broken download but is no proof of who made it.
 
 | The update button in the rail | After an update |
 | --- | --- |
-| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.13, Ready to install, What's new](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.13"](images/whats-new.png) |
+| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.18", with the notes of 1.12.35-intercom.17 under them](images/whats-new.png) |
 
 | Settings → Lattice | The update card over the user panel |
 | --- | --- |

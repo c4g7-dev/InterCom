@@ -124,7 +124,7 @@ sources in the share dialog above.
 
 | Far back: the bar above the composer | Unread above: the bar along the top |
 | --- | --- |
-| ![You're viewing older messages, with Jump to present, a dark bar above the composer](images/jump-far.png) | ![12 new messages since 16:13, with Mark as read, a dark bar along the top of the timeline](images/jump-unread.png) |
+| ![You're viewing older messages, with Jump to present, a dark bar above the composer](images/jump-far.png) | ![12 new messages since 14:10, with Mark as read, a dark bar along the top of the timeline](images/jump-unread.png) |
 
 | Change | Element | Lattice | Since |
 | --- | --- | --- | --- |
@@ -165,7 +165,7 @@ Why it looks like this: [DESIGN.md](DESIGN.md).
 
 | The update button in the rail, with what is new | After an update: what's new |
 | --- | --- |
-| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.13, Ready to install, What's new](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.13" with the release notes and Got it](images/whats-new.png) |
+| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.18" with the release notes of .18 and .17 and Got it](images/whats-new.png) |
 
 | Settings → Lattice | The update card over the user panel |
 | --- | --- |

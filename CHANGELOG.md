@@ -4,6 +4,52 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## 1.12.36-intercom.19
+
+![Left, the call's share dialog: Text / sharp chosen, resolution 1440p, under Advanced a custom bitrate of 12 Mbps, and at its foot "Text / sharp · 1440p · 30 fps · No audio" with "Limited by the server to 5 Mbps" under it. Right, the connection card over the user panel: Good, ping 30 ms with its graph, packet loss, jitter, server sfu.example.org, UDP, end-to-end encryption, the microphone, the screen share at 2560×1440 · 30 fps · 4.9 Mbps, then "Screen share limited by the server to 5.0 Mbps" and "Camera limited by the server to 5.0 Mbps"; under it Voice connected in Lounge with the camera on and Stop sharing, and Ada, online](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.36-intercom.19/docs/images/server-budget.png)
+
+<sub>The real dialog and card with made-up figures: a call of five on a server with 20 Mbit/s for calls.</sub>
+
+- **Based on Element Web 1.12.36 and Element Call 0.29.0.** Among upstream's changes: document
+  previews are out of Labs, the logout dialog checks a recovery key without leaving it, a call
+  can be joined again after a reload, and the new timeline (Labs) has keyboard navigation and its
+  own way to jump to an event. Lattice handed RoomView's shortcuts to the new timeline its own
+  way; it now uses upstream's, and Escape, Shift+PageUp, PageUp and PageDown, Ctrl+Home and
+  Ctrl+End do what they did in .18. Element Call 0.29.0 opens the camera in the lobby at the
+  resolution the call sends, 1080p in Lattice, so it is not opened a second time on joining;
+  when a picked microphone or camera is gone, only that one falls back to another device, and a
+  device switch in the call that fails goes back to the device the track had.
+- **The server's budget for calls.** Lattice Server publishes in its `.well-known/matrix/client`
+  how much it can send to calls, 80 % of its uplink:
+  `"io.lattice.media": { "server_egress_budget_mbps": 20 }`. Lattice reads it and holds the
+  screen share and the camera's full layer each to the budget divided by the people watching
+  (everybody in the call but you): with 20 Mbit/s and five in the call, four watch, so 5 Mbit/s.
+  It never goes below 1.5 Mbit/s for 1080p (0.67 for 720p, 2.67 for 1440p), and never above what
+  you chose: it only ever lowers, a custom bitrate included. It follows people as they come and
+  go; the frame rate is left as it is. The share dialog says **Limited by the server to 5 Mbps**
+  under its summary when the budget would hold the share back with the people in the call now,
+  and the connection card says **Screen share limited by the server to 5.0 Mbps** and **Camera
+  limited by the server to 5.0 Mbps** under its figures while it does. A server that publishes
+  no budget, or something that is not a number from 0.001 to 100 000 (a string, zero, a negative
+  or absurd number), changes nothing: the call keeps the budget of its own configuration, 300
+  Mbit/s for the server's uplink of which 80 % is shared between the viewers of an automatic
+  share, as in .18.
+
+Checked: the call's unit tests (1,676; 1,614 before the merge), among them the budget's arithmetic
+and its URL parameter with bad values (words, signs, exponents, zero, absurd numbers), the camera
+held to the budget in a call of three and never raised, and the share dialog's line; the web app's
+tests in the folders Lattice touches (2,535; 2,481 before), among them the reading of the
+well-known (a string, zero, a negative or absurdly high number, no key) and the widget's URL; the
+components' (1,285), among them the connection card's two lines, and the desktop's (602); the
+typechecks, oxlint, the call's knip and translations, and the components' strings through pnpm
+i18n; the embedded call and the web app built for production, with the budget's parameter and the
+new lines in them (the desktop app was not packaged); the dialog and the card drawn in Chromium
+for the picture. Not checked: no call was made (no LiveKit here), so the budget was not seen
+holding back a real share or camera, and what the SFU sends was not measured; the app was not
+started. A call made through Element's React component (Labs, *Render Element Call as a React
+component instead of a widget*) uses Element's published component 0.28.2 and does not get the
+budget. Android does not read the budget yet.
+
 ## 1.12.35-intercom.18
 
 ![Settings → Voice & Video: Input mode with Voice activity chosen, Input sensitivity with "Automatically determine input sensitivity" on and a level meter, green, with the line where the microphone opens, and Noise suppression Off, Standard and Strong](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.35-intercom.18/docs/images/voice-settings.png)

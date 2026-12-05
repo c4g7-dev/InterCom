@@ -1,0 +1,16 @@
+#!/bin/sh
+# Lattice Server: runs once, when PostgreSQL starts with an empty data directory.
+# Creates the databases of Synapse and of Matrix Authentication Service, each with its own
+# owner. Synapse needs the C collation (https://element-hq.github.io/synapse/latest/postgres.html).
+set -eu
+
+synapse_pw="$(cat /run/secrets/synapse_db_password)"
+mas_pw="$(cat /run/secrets/mas_db_password)"
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
+    -v synapse_pw="$synapse_pw" -v mas_pw="$mas_pw" <<'SQL'
+CREATE ROLE synapse LOGIN PASSWORD :'synapse_pw';
+CREATE ROLE mas LOGIN PASSWORD :'mas_pw';
+CREATE DATABASE synapse OWNER synapse ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;
+CREATE DATABASE mas OWNER mas ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;
+SQL

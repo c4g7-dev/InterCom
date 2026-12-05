@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Lattice Server, playbook variant: a thin wrapper around matrix-docker-ansible-deploy
+# (the git submodule server/playbook, unchanged upstream) plus the Lattice preset
+# (server/ansible/lattice.yml). For people who already run that playbook, or want its 100+
+# optional services. Everybody else: server/lattice-server (Docker Compose, one machine).
+#
+#   ./lattice-playbook init matrix.example.org example.org
+#   ./lattice-playbook install
+#   ./lattice-playbook help
+
+set -Eeuo pipefail
+umask 077
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SERVER_DIR="$(dirname "$SELF")"
+PLAYBOOK="$SERVER_DIR/playbook"
+PRESET="$SERVER_DIR/ansible/lattice.yml"
+INV="${LATTICE_INVENTORY:-$SERVER_DIR/ansible/inventory}"
+ASSUME_YES=0
+UPSTREAM_URL="https://github.com/spantaleev/matrix-docker-ansible-deploy.git"
+UPSTREAM_BRANCH=master
+
+say() { printf '    %s\n' "$*"; }
+step() { printf '\n==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+confirm() {
+    [[ "$ASSUME_YES" == 1 ]] && return 0
+    local answer=""
+    printf '%s [y/N]: ' "$1" >/dev/tty
+    IFS= read -r answer </dev/tty || true
+    [[ "${answer,,}" =~ ^(y|yes)$ ]]
+}
+
+ensure_playbook() {
+    if [[ ! -f "$PLAYBOOK/setup.yml" ]]; then
+        step "Fetching the playbook (git submodule server/playbook)"
+        git -C "$SERVER_DIR/.." submodule update --init --checkout --depth 1 server/playbook
+    fi
+}
+
+host() {
+    [[ -f "$INV/hosts" ]] || die "no inventory in $INV (run: lattice-playbook init HOST DOMAIN)"
+    awk '/^\[matrix_servers\]/{f=1; next} /^\[/{f=0} f && NF && $1 !~ /^#/ {print $1; exit}' "$INV/hosts"
+}
+
+domain() {
+    local h
+    h="$(host)"
+    sed -n 's/^matrix_domain:[[:space:]]*//p' "$INV/host_vars/$h/vars.yml" | head -n1
+}
+
+ansible_playbook() {
+    have ansible-playbook || die "ansible-playbook is missing (pip install ansible, or your distribution's package)"
+    ensure_playbook
+    (cd "$PLAYBOOK" && ansible-playbook -i "$INV/hosts" setup.yml "$@")
+}
+
+cmd_init() {
+    local h="${1-}" d="${2-}" user="${3:-root}" migration
+    [[ -n "$h" && -n "$d" ]] || die "usage: lattice-playbook init MATRIX_HOST DOMAIN [SSH_USER]   e.g. init matrix.example.org example.org"
+    ensure_playbook
+    [[ -e "$INV/host_vars/$h/vars.yml" ]] && die "$INV/host_vars/$h/vars.yml exists already"
+    mkdir -p "$INV/host_vars/$h"
+    chmod 700 "$INV"
+    printf '[matrix_servers]\n%s ansible_host=%s ansible_ssh_user=%s\n' "$h" "$h" "$user" >"$INV/hosts"
+    ln -sfn "$PRESET" "$INV/host_vars/$h/lattice.yml"
+    migration="$(sed -n 's/^matrix_playbook_migration_expected_version:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' \
+        "$PLAYBOOK/roles/custom/matrix_playbook_migration/defaults/main.yml")"
+    sed -e "s/__DOMAIN__/$d/" -e "s/__MIGRATION_VERSION__/$migration/" \
+        -e "s/__SECRET_1__/$(openssl rand -hex 32)/" -e "s/__SECRET_2__/$(openssl rand -hex 32)/" \
+        "$SERVER_DIR/ansible/vars.yml.example" >"$INV/host_vars/$h/vars.yml"
+    chmod 600 "$INV/host_vars/$h/vars.yml"
+    step "Inventory written to $INV"
+    say "hosts                          the server ($h, SSH user $user)"
+    say "host_vars/$h/lattice.yml   -> the Lattice preset (link, follows this repository)"
+    say "host_vars/$h/vars.yml          your settings and secrets (mode 600, never commit it)"
+    say ""
+    say "Next: DNS as in the playbook's docs/configuring-dns.md (matrix., ntfy. and the domain),"
+    say "then: lattice-playbook install"
+}
+
+cmd_roles() {
+    ensure_playbook
+    step "Installing the playbook's roles (requirements.yml, pinned by upstream)"
+    if have just; then
+        (cd "$PLAYBOOK" && just _install-roles)
+    else
+        # The fallback upstream documents in docs/installing.md
+        have ansible-galaxy || die "ansible-galaxy is missing (pip install ansible)"
+        (cd "$PLAYBOOK" && rm -rf roles/galaxy && ansible-galaxy install -r requirements.yml -p roles/galaxy/ --force)
+    fi
+}
+
+cmd_install() {
+    cmd_roles
+    step "Running the playbook"
+    ansible_playbook --tags=install-all,ensure-matrix-users-created,start "$@"
+    say ""
+    say "Create the first admin: lattice-playbook user admin --admin"
+    say "Then check: lattice-playbook doctor"
+}
+
+cmd_user() {
+    local name="${1-}" admin=no pw
+    [[ -n "$name" ]] || die "usage: lattice-playbook user NAME [--admin]"
+    [[ "${2-}" == --admin ]] && admin=yes
+    pw="$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=\n')"
+    ansible_playbook --tags=register-user --extra-vars="username=$name password=$pw admin=$admin"
+    say "@$name:$(domain) created; password: $pw (change it in the account page)"
+}
+
+upstream_head() {
+    git ls-remote "$UPSTREAM_URL" "refs/heads/$UPSTREAM_BRANCH" | cut -f1
+}
+
+cmd_check_updates() {
+    ensure_playbook
+    local current latest
+    current="$(git -C "$PLAYBOOK" rev-parse HEAD)"
+    latest="$(upstream_head)"
+    [[ -n "$latest" ]] || die "could not reach $UPSTREAM_URL"
+    if [[ "$current" == "$latest" ]]; then
+        say "the playbook is on upstream's newest commit (${current:0:12})"
+        return 0
+    fi
+    git -C "$PLAYBOOK" fetch --quiet --depth 1 origin "$latest"
+    say "playbook: ${current:0:12} ($(git -C "$PLAYBOOK" log -1 --format=%cs "$current")) -> ${latest:0:12} ($(git -C "$PLAYBOOK" log -1 --format=%cs "$latest"))"
+    say "new CHANGELOG.md entries (read them: https://github.com/spantaleev/matrix-docker-ansible-deploy/blob/master/CHANGELOG.md):"
+    git -C "$PLAYBOOK" diff "$current" "$latest" -- CHANGELOG.md | sed -n 's/^+\(#.*\)/      \1/p' | head -n 40
+    local exp_old exp_new
+    exp_old="$(git -C "$PLAYBOOK" show "$current:roles/custom/matrix_playbook_migration/defaults/main.yml" | sed -n 's/^matrix_playbook_migration_expected_version:[[:space:]]*//p')"
+    exp_new="$(git -C "$PLAYBOOK" show "$latest:roles/custom/matrix_playbook_migration/defaults/main.yml" | sed -n 's/^matrix_playbook_migration_expected_version:[[:space:]]*//p')"
+    if [[ "$exp_old" != "$exp_new" ]]; then
+        say "BREAKING CHANGES: the playbook now expects matrix_playbook_migration_validated_version $exp_new."
+        say "Read the CHANGELOG entries above, adjust vars.yml, then raise that value in vars.yml."
+    fi
+    say "The image versions themselves are pinned by the playbook's roles and move with it."
+    return 10
+}
+
+cmd_update() {
+    local rc=0 current latest
+    cmd_check_updates || rc=$?
+    ((rc == 10)) || return "$rc"
+    confirm "Move the playbook to upstream's newest commit and run it?" || exit 1
+    current="$(git -C "$PLAYBOOK" rev-parse HEAD)"
+    latest="$(upstream_head)"
+    mkdir -p "$INV"
+    echo "$current" >>"$INV/.playbook-history"
+    git -C "$PLAYBOOK" checkout --quiet --detach "$latest"
+    say "playbook now at ${latest:0:12}; previous commit kept in $INV/.playbook-history"
+    say "(in the Lattice repository this shows as a changed submodule: commit it to pin it there too)"
+    cmd_roles
+    ansible_playbook --tags=install-all,start
+    cmd_doctor || say "the doctor found problems; go back with: lattice-playbook rollback"
+}
+
+cmd_rollback() {
+    [[ -s "$INV/.playbook-history" ]] || die "no earlier playbook commit recorded"
+    local previous
+    previous="$(tail -n1 "$INV/.playbook-history")"
+    confirm "Go back to playbook commit ${previous:0:12} and run it?" || exit 1
+    git -C "$PLAYBOOK" fetch --quiet --depth 1 origin "$previous" || true
+    git -C "$PLAYBOOK" checkout --quiet --detach "$previous"
+    sed -i '$d' "$INV/.playbook-history"
+    cmd_roles
+    ansible_playbook --tags=install-all,start
+}
+
+cmd_doctor() {
+    local d
+    d="$(domain)"
+    [[ -n "$d" ]] || die "matrix_domain not found in vars.yml"
+    # The playbook's LiveKit TURN ports differ from lattice-server's (3479/udp, 5350/tcp)
+    python3 "$SERVER_DIR/doctor" "$d" --ntfy "ntfy.$d" --turn-udp-port 3479 --turn-tls-port 5350 "$@"
+}
+
+usage() {
+    cat <<EOF
+Lattice Server, playbook variant: matrix-docker-ansible-deploy (upstream, git submodule
+server/playbook) with the Lattice preset (server/ansible/lattice.yml).
+
+Usage: lattice-playbook [--yes] COMMAND
+
+  init MATRIX_HOST DOMAIN [SSH_USER]   write an inventory to $INV
+  install                              install the roles and run the playbook
+  user NAME [--admin]                  create an account
+  ansible ARGS...                      ansible-playbook setup.yml with this inventory
+  doctor [ARGS]                        check the server from outside
+  check-updates                        upstream's newest playbook commit, CHANGELOG entries
+  update                               move the submodule to it, run the playbook, run the doctor
+  rollback                             back to the previous playbook commit
+
+Inventory: $INV (change with LATTICE_INVENTORY)
+EOF
+}
+
+main() {
+    local args=()
+    while (($#)); do
+        case "$1" in
+            --yes | -y) ASSUME_YES=1 ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    set -- "${args[@]+"${args[@]}"}"
+    local cmd="${1-help}"
+    shift || true
+    case "$cmd" in
+        init) cmd_init "$@" ;;
+        roles) cmd_roles ;;
+        install) cmd_install "$@" ;;
+        user) cmd_user "$@" ;;
+        ansible) ansible_playbook "$@" ;;
+        doctor) cmd_doctor "$@" ;;
+        check-updates)
+            local rc=0
+            cmd_check_updates || rc=$?
+            ((rc == 10)) && exit 0
+            exit "$rc"
+            ;;
+        update) cmd_update ;;
+        rollback) cmd_rollback ;;
+        help | -h | --help) usage ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"

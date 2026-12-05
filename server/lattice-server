@@ -1,0 +1,1176 @@
+#!/usr/bin/env bash
+# Lattice Server: installs and runs a Matrix server on which Lattice works fully
+# (Synapse, Matrix Authentication Service, LiveKit with the MatrixRTC Authorization Service,
+# TURN, ntfy for push, Traefik with TLS), from the official upstream images.
+#
+#   sudo ./lattice-server install        ask a few questions, set everything up, start it
+#   lattice-server help                  every command
+#
+# Everything this script writes lives in one directory (default /opt/lattice-server, or
+# --dir DIR, or LATTICE_DIR). See server/README.md.
+
+set -Eeuo pipefail
+umask 077
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SERVER_DIR="$(dirname "$SELF")"
+TEMPLATES="$SERVER_DIR/templates"
+LIB="$SERVER_DIR/lib"
+DIR="${LATTICE_DIR:-/opt/lattice-server}"
+ASSUME_YES=0
+
+# Settings written to settings.env, in this order
+SETTINGS_KEYS=(
+    DOMAIN MATRIX_HOST SERVE_APEX ADMIN_USER ACME_EMAIL TLS_MODE REGISTRATION FEDERATION_ENABLED
+    NTFY_ENABLED NTFY_HOST NTFY_PRIVATE WEB_ENABLED WEB_HOST ADMIN_UI_ENABLED DRAUPNIR_ENABLED
+    COTURN_ENABLED HTTP3_ENABLED RTC_ADVERTISE_STABLE MAX_UPLOAD_MB PUBLIC_IPV4 LOCAL_IPV4
+    LATTICE_SUBNET LATTICE_MTU HTTP_PORT HTTPS_PORT TURN_TLS_PORT TURN_UDP_PORT LIVEKIT_TCP_PORT
+    LIVEKIT_UDP_PORT TURN_RELAY_START TURN_RELAY_END COTURN_PORT COTURN_RELAY_START COTURN_RELAY_END
+    BIND_IP COMPOSE_PROJECT
+)
+
+declare -A S=()    # settings
+declare -A SEC=()  # secrets
+
+# ------------------------------------------------------------------------------------------
+# Output
+
+if [[ -t 1 ]]; then
+    C_B=$'\e[1m'; C_G=$'\e[32m'; C_Y=$'\e[33m'; C_R=$'\e[31m'; C_0=$'\e[0m'
+else
+    C_B=""; C_G=""; C_Y=""; C_R=""; C_0=""
+fi
+step() { printf '\n%s==> %s%s\n' "$C_B" "$*" "$C_0"; }
+say() { printf '    %s\n' "$*"; }
+ok() { printf '    %sok%s  %s\n' "$C_G" "$C_0" "$*"; }
+warn() { printf '    %swarning:%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
+die() { printf '%serror:%s %s\n' "$C_R" "$C_0" "$*" >&2; exit 1; }
+trap 'die "failed at line $LINENO: $BASH_COMMAND"' ERR
+
+# ------------------------------------------------------------------------------------------
+# Small helpers
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+is_yes() { [[ "${1,,}" =~ ^(y|yes|true|1|on)$ ]]; }
+
+tty_available() { [[ -r /dev/tty && -w /dev/tty ]] && (: </dev/tty) 2>/dev/null; }
+
+# ask VAR "question" [default]: asks on the terminal unless non-interactive
+ask() {
+    local var="$1" question="$2" default="${3-}" answer=""
+    if [[ "${NONINTERACTIVE:-0}" == 1 ]]; then
+        S[$var]="$default"
+        return
+    fi
+    if [[ -n "$default" ]]; then
+        printf '%s [%s]: ' "$question" "$default" >/dev/tty
+    else
+        printf '%s: ' "$question" >/dev/tty
+    fi
+    IFS= read -r answer </dev/tty || true
+    S[$var]="${answer:-$default}"
+}
+
+# ask_yn VAR "question" default(yes|no)
+ask_yn() {
+    local var="$1" question="$2" default="$3" answer=""
+    if [[ "${NONINTERACTIVE:-0}" == 1 ]]; then
+        S[$var]="$default"
+        return
+    fi
+    while :; do
+        printf '%s [%s]: ' "$question" "$([[ $default == yes ]] && echo Y/n || echo y/N)" >/dev/tty
+        IFS= read -r answer </dev/tty || true
+        answer="${answer:-$default}"
+        case "${answer,,}" in
+            y | yes) S[$var]=yes; return ;;
+            n | no) S[$var]=no; return ;;
+        esac
+    done
+}
+
+confirm() {
+    [[ "$ASSUME_YES" == 1 ]] && return 0
+    tty_available || die "$1 (needs confirmation: run it on a terminal or pass --yes)"
+    local answer=""
+    printf '%s [y/N]: ' "$1" >/dev/tty
+    IFS= read -r answer </dev/tty || true
+    [[ "${answer,,}" =~ ^(y|yes)$ ]]
+}
+
+# read_env FILE ARRAYNAME: KEY=VALUE lines into an associative array (never sourced)
+read_env() {
+    local file="$1" line key value
+    local -n into="$2"
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] || continue
+        key="${line%%=*}"
+        value="${line#*=}"
+        # shellcheck disable=SC2034,SC2004  # a nameref to an associative array
+        into[$key]="$value"
+    done <"$file"
+}
+
+rand_hex() { openssl rand -hex "$1"; }
+rand_password() { openssl rand -base64 18 | tr '+/' '-_' | tr -d '=\n'; }
+
+valid_hostname() {
+    [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]]
+}
+
+valid_localpart() { [[ "$1" =~ ^[a-z0-9._=/+-]+$ ]]; }
+
+compose() {
+    local files=(-f "$DIR/compose.yaml")
+    [[ -f "$DIR/compose.override.yaml" ]] && files+=(-f "$DIR/compose.override.yaml")
+    docker compose --project-directory "$DIR" "${files[@]}" "$@"
+}
+
+mas_cli() { compose exec -T mas /usr/local/bin/mas-cli "$@"; }
+
+load_instance() {
+    [[ -f "$DIR/settings.env" ]] || die "no Lattice Server in $DIR (run: lattice-server install, or pass --dir)"
+    [[ -r "$DIR/settings.env" ]] || die "cannot read $DIR/settings.env (run with sudo)"
+    read_env "$DIR/settings.env" S
+    read_env "$DIR/secrets.env" SEC
+}
+
+setting() { printf '%s' "${S[$1]:-${2-}}"; }  # an empty setting means its default
+
+https_suffix() { [[ "$(setting HTTPS_PORT 443)" == 443 ]] && echo "" || echo ":$(setting HTTPS_PORT)"; }
+
+check_requirements() {
+    local missing=()
+    for tool in docker python3 openssl curl ip ss; do
+        have "$tool" || missing+=("$tool")
+    done
+    ((${#missing[@]} == 0)) || die "missing: ${missing[*]} (install them first, see server/README.md)"
+    docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing (docker compose)"
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "Python 3.8 or newer is needed"
+}
+
+check_docker_access() {
+    docker info >/dev/null 2>&1 || die "cannot reach Docker (run with sudo, or as a member of the docker group)"
+}
+
+# ------------------------------------------------------------------------------------------
+# Network facts
+
+uplink_dev() { ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'; }
+local_ipv4() { ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'; }
+
+is_global_ip() {
+    python3 -c 'import ipaddress, sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]).is_global else 1)' "$1" 2>/dev/null
+}
+
+detect_mtu() {
+    local dev mtu
+    dev="$(uplink_dev)"
+    mtu=1500
+    if [[ -n "$dev" && -r "/sys/class/net/$dev/mtu" ]]; then
+        mtu="$(cat "/sys/class/net/$dev/mtu")"
+    fi
+    ((mtu > 1500)) && mtu=1500
+    echo "$mtu"
+}
+
+# A /24 for the internal network that no route and no Docker network uses yet
+pick_subnet() {
+    local used
+    used="$(
+        ip -4 route show 2>/dev/null | awk '{print $1}'
+        docker network ls -q 2>/dev/null | xargs -r docker network inspect \
+            --format '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' 2>/dev/null || true
+    )"
+    python3 - "$used" <<'PY'
+import ipaddress, sys
+used = []
+for item in sys.argv[1].split():
+    try:
+        used.append(ipaddress.ip_network(item if item != "default" else "0.0.0.0/32", strict=False))
+    except ValueError:
+        pass
+candidates = [f"172.31.{n}.0/24" for n in range(250, 255)] + ["10.250.250.0/24", "192.168.250.0/24"]
+for c in candidates:
+    net = ipaddress.ip_network(c)
+    if not any(net.overlaps(u) for u in used if u.version == 4 and u.prefixlen > 0):
+        print(c)
+        break
+else:
+    sys.exit("no free private /24 found for the internal network; set LATTICE_SUBNET")
+PY
+}
+
+port_in_use() {  # port_in_use tcp|udp PORT
+    local proto="$1" port="$2" flag=-ltnH
+    [[ "$proto" == udp ]] && flag=-lunH
+    [[ -n "$(ss "$flag" "sport = :$port" 2>/dev/null)" ]]
+}
+
+# "proto port-or-range what" lines for every published port
+published_ports() {
+    echo "tcp $(setting HTTP_PORT 80) HTTP (Let's Encrypt, redirect to HTTPS)"
+    echo "tcp $(setting HTTPS_PORT 443) HTTPS (Matrix, sign-in, LiveKit signalling, push)"
+    is_yes "$(setting HTTP3_ENABLED no)" && echo "udp $(setting HTTPS_PORT 443) HTTP/3"
+    echo "tcp $(setting TURN_TLS_PORT 5349) TURN over TLS (LiveKit)"
+    echo "udp $(setting TURN_UDP_PORT 3478) TURN/STUN (LiveKit)"
+    echo "tcp $(setting LIVEKIT_TCP_PORT 7881) LiveKit media over TCP"
+    echo "udp $(setting LIVEKIT_UDP_PORT 7882) LiveKit media (calls, screen share)"
+    echo "udp $(setting TURN_RELAY_START 30000)-$(setting TURN_RELAY_END 30020) TURN relay (LiveKit)"
+    if is_yes "$(setting COTURN_ENABLED no)"; then
+        echo "udp $(setting COTURN_PORT 3479) coturn (legacy calls)"
+        echo "tcp $(setting COTURN_PORT 3479) coturn (legacy calls)"
+        echo "udp $(setting COTURN_RELAY_START 49160)-$(setting COTURN_RELAY_END 49200) coturn relay"
+    fi
+}
+
+check_ports_free() {
+    local proto port what busy=0
+    while read -r proto port what; do
+        [[ "$port" == *-* ]] && port="${port%%-*}"
+        if port_in_use "$proto" "$port"; then
+            warn "port $port/$proto ($what) is already in use on this machine"
+            busy=1
+        fi
+    done < <(published_ports)
+    if ((busy)); then
+        say "Free these ports, or choose others in $DIR/settings.env (HTTP_PORT, HTTPS_PORT, ...)."
+        say "Check with: ss -ltnup"
+        confirm "Continue anyway?" || exit 1
+    fi
+}
+
+# ------------------------------------------------------------------------------------------
+# Settings, secrets, files
+
+collect_settings() {
+    step "Questions"
+    local default
+    say "Answers are kept in $DIR/settings.env; run install again to change them."
+    echo
+
+    while :; do
+        ask DOMAIN "Your Matrix domain: user IDs will look like @name:<domain>" "$(setting DOMAIN)"
+        S[DOMAIN]="${S[DOMAIN],,}"
+        valid_hostname "${S[DOMAIN]}" && break
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "DOMAIN is missing or not a host name (use --set DOMAIN=example.org)"
+        say "That is not a host name like example.org."
+    done
+    while :; do
+        ask MATRIX_HOST "Host name of this server for Matrix" "$(setting MATRIX_HOST "matrix.${S[DOMAIN]}")"
+        S[MATRIX_HOST]="${S[MATRIX_HOST],,}"
+        valid_hostname "${S[MATRIX_HOST]}" && break
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "MATRIX_HOST is not a host name"
+    done
+    if [[ "${S[MATRIX_HOST]}" != "${S[DOMAIN]}" ]]; then
+        say ""
+        say "Other servers and apps look for https://${S[DOMAIN]}/.well-known/matrix/... to find"
+        say "${S[MATRIX_HOST]}. This server can answer that itself if ${S[DOMAIN]} points here."
+        ask_yn SERVE_APEX "Does ${S[DOMAIN]} point at this server (or will it)?" "$(setting SERVE_APEX no)"
+    else
+        S[SERVE_APEX]=no
+    fi
+
+    while :; do
+        ask ADMIN_USER "User name of the first admin" "$(setting ADMIN_USER admin)"
+        valid_localpart "${S[ADMIN_USER]}" && break
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "ADMIN_USER may hold a-z, 0-9 and ._=-/+ only"
+        say "Use lower-case letters, digits and ._=-/+ only."
+    done
+    ask ACME_EMAIL "E-mail for Let's Encrypt (expiry warnings; empty for none)" "$(setting ACME_EMAIL)"
+
+    default="$(setting REGISTRATION token)"
+    while :; do
+        ask REGISTRATION "Sign-up: token (invite only), open, or closed (admin creates accounts)" "$default"
+        [[ "${S[REGISTRATION]}" =~ ^(token|open|closed)$ ]] && break
+        [[ "${NONINTERACTIVE:-0}" == 1 ]] && die "REGISTRATION must be token, open or closed"
+    done
+    ask_yn FEDERATION_ENABLED "Talk to other Matrix servers (federation)?" "$(setting FEDERATION_ENABLED yes)"
+
+    say ""
+    say "Lattice for Android receives notifications through UnifiedPush; ntfy on this server is"
+    say "the distributor (no Google services needed)."
+    ask_yn NTFY_ENABLED "Run ntfy for push notifications?" "$(setting NTFY_ENABLED yes)"
+    if is_yes "${S[NTFY_ENABLED]}"; then
+        ask NTFY_HOST "Host name for ntfy" "$(setting NTFY_HOST "ntfy.${S[DOMAIN]}")"
+        S[NTFY_PRIVATE]="$(setting NTFY_PRIVATE no)"
+    fi
+    ask_yn WEB_ENABLED "Host Element Web, a client in the browser?" "$(setting WEB_ENABLED no)"
+    if is_yes "${S[WEB_ENABLED]}"; then
+        ask WEB_HOST "Host name for the web client" "$(setting WEB_HOST "element.${S[DOMAIN]}")"
+    fi
+    ask_yn ADMIN_UI_ENABLED "Admin web interface (Ketesa) at https://${S[MATRIX_HOST]}/admin?" "$(setting ADMIN_UI_ENABLED no)"
+    ask_yn DRAUPNIR_ENABLED "Moderation bot (Draupnir)?" "$(setting DRAUPNIR_ENABLED no)"
+    ask_yn COTURN_ENABLED "coturn for one-to-one calls of other Matrix apps (not needed by Lattice)?" "$(setting COTURN_ENABLED no)"
+
+    # Facts about this machine, with what was found before as the default
+    local lip default_ip
+    lip="$(local_ipv4 || true)"
+    S[LOCAL_IPV4]="$lip"
+    default_ip="$(setting PUBLIC_IPV4)"
+    if [[ -z "$default_ip" && -n "$lip" ]] && is_global_ip "$lip"; then
+        default_ip="$lip"
+    fi
+    say ""
+    say "Calls send media straight to this server's public IPv4 address."
+    if [[ -z "$default_ip" ]]; then
+        say "This machine is behind NAT (its address is ${lip:-unknown}). Enter the public address,"
+        say "or leave it empty to let LiveKit discover it over STUN."
+    fi
+    ask PUBLIC_IPV4 "Public IPv4 address" "$default_ip"
+    if [[ -n "${S[PUBLIC_IPV4]}" ]] && ! python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "${S[PUBLIC_IPV4]}" 2>/dev/null; then
+        die "PUBLIC_IPV4 ${S[PUBLIC_IPV4]} is not an IPv4 address"
+    fi
+
+    S[TLS_MODE]="$(setting TLS_MODE letsencrypt)"
+    S[NTFY_PRIVATE]="$(setting NTFY_PRIVATE no)"
+    S[HTTP3_ENABLED]="$(setting HTTP3_ENABLED no)"
+    S[RTC_ADVERTISE_STABLE]="$(setting RTC_ADVERTISE_STABLE no)"
+    S[MAX_UPLOAD_MB]="$(setting MAX_UPLOAD_MB 512)"
+    S[LATTICE_MTU]="$(setting LATTICE_MTU "$(detect_mtu)")"
+    if [[ -z "$(setting LATTICE_SUBNET)" ]]; then
+        S[LATTICE_SUBNET]="$(pick_subnet)"
+    fi
+    local kv
+    for kv in HTTP_PORT=80 HTTPS_PORT=443 TURN_TLS_PORT=5349 TURN_UDP_PORT=3478 LIVEKIT_TCP_PORT=7881 \
+        LIVEKIT_UDP_PORT=7882 TURN_RELAY_START=30000 TURN_RELAY_END=30020 COTURN_PORT=3479 \
+        COTURN_RELAY_START=49160 COTURN_RELAY_END=49200 COMPOSE_PROJECT=lattice-server BIND_IP=; do
+        S[${kv%%=*}]="$(setting "${kv%%=*}" "${kv#*=}")"
+    done
+    S[NTFY_HOST]="$(setting NTFY_HOST)"
+    S[WEB_HOST]="$(setting WEB_HOST)"
+}
+
+write_settings() {
+    local tmp="$DIR/settings.env.tmp" key
+    {
+        echo "# Lattice Server settings (lattice-server install writes this file; you may edit it,"
+        echo "# then run: lattice-server apply). Secrets are in secrets.env, never here."
+        for key in "${SETTINGS_KEYS[@]}"; do
+            printf '%s=%s\n' "$key" "${S[$key]-}"
+        done
+    } >"$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$DIR/settings.env"
+}
+
+# Every secret is generated here, once, with OpenSSL's CSPRNG, and kept in secrets.env (0600)
+generate_secrets() {
+    local made=0 key id seed
+    read_env "$DIR/secrets.env" SEC
+    gen() {  # gen KEY command...
+        local k="$1"
+        shift
+        if [[ -z "${SEC[$k]-}" ]]; then
+            SEC[$k]="$("$@")"
+            made=$((made + 1))
+        fi
+    }
+    gen POSTGRES_PASSWORD rand_hex 24
+    gen SYNAPSE_DB_PASSWORD rand_hex 24
+    gen MAS_DB_PASSWORD rand_hex 24
+    if [[ -z "${SEC[SYNAPSE_SIGNING_KEY]-}" ]]; then
+        # Synapse's format: "ed25519 <key id> <unpadded base64 of a 32-byte seed>"
+        id="a_$(openssl rand -hex 2)"
+        seed="$(openssl rand -base64 32 | tr -d '=\n')"
+        SEC[SYNAPSE_SIGNING_KEY]="ed25519 $id $seed"
+        made=$((made + 1))
+    fi
+    gen SYNAPSE_MACAROON_SECRET rand_hex 32
+    gen SYNAPSE_FORM_SECRET rand_hex 32
+    gen MAS_MATRIX_SECRET rand_hex 32
+    gen MAS_ENCRYPTION_SECRET rand_hex 32
+    gen MAS_RSA_KEY_B64 sh -c 'openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d "\n"'
+    gen MAS_EC_KEY_B64 sh -c 'openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null | base64 | tr -d "\n"'
+    gen LIVEKIT_API_SECRET rand_hex 32
+    gen TURN_SHARED_SECRET rand_hex 32
+    gen LK_JWT_AS_TOKEN rand_hex 32
+    gen LK_JWT_HS_TOKEN rand_hex 32
+    gen DRAUPNIR_PASSWORD rand_hex 24
+    gen ADMIN_INITIAL_PASSWORD rand_password
+
+    if ((made > 0)) || [[ ! -f "$DIR/secrets.env" ]]; then
+        local tmp="$DIR/secrets.env.tmp"
+        {
+            echo "# Lattice Server secrets: generated on this machine by lattice-server install."
+            echo "# Keep this file private (mode 600) and in your backups; never commit or share it."
+            echo "# Losing SYNAPSE_SIGNING_KEY breaks federation; losing MAS_ENCRYPTION_SECRET and the"
+            echo "# MAS keys signs everybody out."
+            for key in $(printf '%s\n' "${!SEC[@]}" | sort); do
+                printf '%s=%s\n' "$key" "${SEC[$key]}"
+            done
+        } >"$tmp"
+        chmod 600 "$tmp"
+        mv "$tmp" "$DIR/secrets.env"
+        ok "generated $made secret(s) in $DIR/secrets.env (mode 600)"
+    else
+        ok "secrets.env present, nothing generated"
+    fi
+    chmod 600 "$DIR/secrets.env"
+}
+
+# Pins: the instance has its own versions.env, first copied from the repository. Keys the
+# repository gained later (a new component) are added; existing pins are left alone (use
+# lattice-server update).
+sync_pins() {
+    if [[ ! -f "$DIR/versions.env" ]]; then
+        cp "$SERVER_DIR/versions.env" "$DIR/versions.env"
+        chmod 644 "$DIR/versions.env"
+        ok "pinned image versions copied to $DIR/versions.env"
+        return
+    fi
+    local line key added=0
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] || continue
+        key="${line%%=*}"
+        if ! grep -q "^$key=" "$DIR/versions.env"; then
+            echo "$line" >>"$DIR/versions.env"
+            added=$((added + 1))
+        fi
+    done <"$SERVER_DIR/versions.env"
+    ((added)) && ok "added $added new pin(s) to $DIR/versions.env"
+    return 0
+}
+
+selfsigned_cert() {
+    [[ "$(setting TLS_MODE)" == selfsigned ]] || return 0
+    local crt="$DIR/config/tls/lattice.crt" key="$DIR/config/tls/lattice.key" san
+    [[ -f "$crt" && -f "$key" ]] && return 0
+    mkdir -p "$DIR/config/tls"
+    chmod 755 "$DIR/config" "$DIR/config/tls"
+    san="DNS:$(setting MATRIX_HOST),DNS:$(setting DOMAIN)"
+    [[ -n "$(setting NTFY_HOST)" ]] && san+=",DNS:$(setting NTFY_HOST)"
+    [[ -n "$(setting WEB_HOST)" ]] && san+=",DNS:$(setting WEB_HOST)"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$(setting MATRIX_HOST)" \
+        -addext "subjectAltName=$san" -keyout "$key" -out "$crt" 2>/dev/null
+    chmod 644 "$crt"
+    chmod 600 "$key"
+    warn "self-signed certificate (TLS_MODE=selfsigned): for tests only, apps will not trust it"
+}
+
+render() {
+    python3 "$LIB/render.py" --templates "$TEMPLATES" --instance "$DIR" "$@" | sed 's/^/    /'
+    # Containers run as their own users: generated config is world-readable inside a 0700 directory
+    if [[ " $* " != *" --dry-run "* ]]; then
+        find "$DIR/config" -type d -exec chmod 755 {} +
+        chmod 700 "$DIR"
+    fi
+}
+
+prepare_data_dirs() {
+    mkdir -p "$DIR"/data/{postgres,synapse,traefik,ntfy,draupnir} "$DIR/backups" "$DIR/versions.history" "$DIR/.state"
+    chmod 700 "$DIR/backups" "$DIR/.state"
+    # Synapse runs as 991:991 and must own its data
+    if [[ "$(stat -c %u "$DIR/data/synapse")" != 991 ]]; then
+        if [[ $EUID -eq 0 ]]; then
+            chown 991:991 "$DIR/data/synapse"
+        else
+            local image
+            image="$(grep '^SYNAPSE_IMAGE=' "$DIR/versions.env" | cut -d= -f2-)"
+            docker run --rm --user 0 --entrypoint chown -v "$DIR/data/synapse:/data" "$image" 991:991 /data
+        fi
+    fi
+}
+
+validate_compose() {
+    compose config --quiet || die "docker compose rejected the generated compose.yaml"
+    ok "docker compose accepts the configuration"
+}
+
+# ------------------------------------------------------------------------------------------
+# Running
+
+local_url() {  # what the server answers on its own HTTPS port, ignoring DNS
+    local host="$1" path="$2"
+    curl -fsS -k --max-time 5 --resolve "$host:$(setting HTTPS_PORT 443):$(setting BIND_IP 127.0.0.1)" \
+        "https://$host$(https_suffix)$path"
+}
+
+wait_ready() {
+    local host deadline
+    host="$(setting MATRIX_HOST)"
+    deadline=$((SECONDS + ${1:-300}))
+    printf '    waiting for Synapse and MAS '
+    until local_url "$host" /_matrix/client/versions >/dev/null 2>&1 &&
+        local_url "$host" /auth/.well-known/openid-configuration >/dev/null 2>&1; do
+        if ((SECONDS > deadline)); then
+            echo
+            compose ps
+            die "the server did not come up in time; see: lattice-server logs synapse (or mas, traefik)"
+        fi
+        printf '.'
+        sleep 3
+    done
+    echo
+    ok "Synapse and Matrix Authentication Service answer"
+}
+
+start_stack() {
+    step "Starting"
+    compose pull --quiet
+    compose up -d --remove-orphans
+    wait_ready "${1:-300}"
+}
+
+create_admin() {
+    local user pw
+    user="$(setting ADMIN_USER admin)"
+    [[ -f "$DIR/.state/admin-created" ]] && return 0
+    step "Creating the admin account @$user:$(setting DOMAIN)"
+    pw="${SEC[ADMIN_INITIAL_PASSWORD]}"
+    if mas_cli manage register-user --yes "$user" --admin --password "$pw" --ignore-password-complexity 2>&1 | sed 's/^/    /'; then
+        touch "$DIR/.state/admin-created"
+        ok "admin account created"
+    else
+        warn "could not create @$user (does it exist already?); try: lattice-server user add $user --admin"
+    fi
+}
+
+create_first_token() {
+    [[ "$(setting REGISTRATION)" == token ]] || return 0
+    [[ -f "$DIR/.state/first-token" ]] && return 0
+    local token
+    token="$(rand_hex 12)"
+    if mas_cli manage issue-user-registration-token --token "$token" --usage-limit 10 >/dev/null 2>&1; then
+        echo "$token" >"$DIR/.state/first-token"
+        chmod 600 "$DIR/.state/first-token"
+        ok "registration token created (10 sign-ups)"
+    else
+        warn "could not create a registration token; try: lattice-server token"
+    fi
+}
+
+create_draupnir_user() {
+    is_yes "$(setting DRAUPNIR_ENABLED no)" || return 0
+    [[ -f "$DIR/.state/draupnir-created" ]] && return 0
+    if mas_cli manage register-user --yes draupnir --no-admin --display-name Draupnir \
+        --password "${SEC[DRAUPNIR_PASSWORD]}" --ignore-password-complexity >/dev/null 2>&1; then
+        touch "$DIR/.state/draupnir-created"
+        compose restart draupnir >/dev/null
+        ok "account @draupnir created; the bot invites @$(setting ADMIN_USER):$(setting DOMAIN) to its management room"
+    else
+        warn "could not create the @draupnir account; Draupnir will not start"
+    fi
+}
+
+print_dns_and_ports() {
+    local ip ipv
+    ip="$(setting PUBLIC_IPV4)"
+    ipv="${ip:-<public IPv4 of this server>}"
+    step "DNS records"
+    say "Create these A records (and AAAA records if the server has public IPv6):"
+    printf '      %-32s A  %s\n' "$(setting MATRIX_HOST)" "$ipv"
+    is_yes "$(setting SERVE_APEX)" && printf '      %-32s A  %s\n' "$(setting DOMAIN)" "$ipv"
+    is_yes "$(setting NTFY_ENABLED)" && printf '      %-32s A  %s\n' "$(setting NTFY_HOST)" "$ipv"
+    is_yes "$(setting WEB_ENABLED)" && printf '      %-32s A  %s\n' "$(setting WEB_HOST)" "$ipv"
+    if [[ "$(setting DOMAIN)" != "$(setting MATRIX_HOST)" ]] && ! is_yes "$(setting SERVE_APEX)"; then
+        say ""
+        say "$(setting DOMAIN) stays where it is. Its web server must answer these two files"
+        say "(both with the header Access-Control-Allow-Origin: *):"
+        say "  https://$(setting DOMAIN)/.well-known/matrix/server  ->  copy of $DIR/config/wellknown/matrix/server"
+        say "  https://$(setting DOMAIN)/.well-known/matrix/client  ->  copy of $DIR/config/wellknown/matrix/client"
+        say "or redirect /.well-known/matrix/ to https://$(setting MATRIX_HOST)$(https_suffix)/.well-known/matrix/"
+    fi
+    step "Ports to open in the firewall (and to forward on a home router)"
+    local proto port what
+    while read -r proto port what; do
+        printf '      %-13s %-4s %s\n' "$port" "$proto" "$what"
+    done < <(published_ports)
+}
+
+print_summary() {
+    local url
+    url="https://$(setting MATRIX_HOST)$(https_suffix)"
+    step "Done"
+    say "Homeserver:        $(setting DOMAIN)   (apps find $url by themselves)"
+    say "Admin:             @$(setting ADMIN_USER):$(setting DOMAIN)"
+    if [[ -f "$DIR/.state/admin-created" ]]; then
+        say "Initial password:  ${SEC[ADMIN_INITIAL_PASSWORD]}"
+        say "                   (change it at $url/auth/account/ ; it is also in secrets.env)"
+    fi
+    say "Account page:      $url/auth/account/"
+    [[ -f "$DIR/.state/first-token" ]] && say "Registration token: $(cat "$DIR/.state/first-token")   (10 sign-ups; more: lattice-server token)"
+    is_yes "$(setting NTFY_ENABLED)" && say "Push (ntfy):       https://$(setting NTFY_HOST)$(https_suffix)  (in the ntfy app: default server)"
+    is_yes "$(setting WEB_ENABLED)" && say "Web client:        https://$(setting WEB_HOST)$(https_suffix)"
+    is_yes "$(setting ADMIN_UI_ENABLED)" && say "Admin interface:   $url/admin/"
+    say ""
+    say "Check everything from outside: lattice-server doctor   (or server/doctor $(setting DOMAIN) on any machine)"
+    say "Updates: lattice-server check-updates / update; backups: lattice-server backup"
+}
+
+# ------------------------------------------------------------------------------------------
+# Commands
+
+cmd_install() {
+    local dry_run=0 start=1 sets=()
+    NONINTERACTIVE=0
+    while (($#)); do
+        case "$1" in
+            --dry-run) dry_run=1; start=0 ;;
+            --no-start) start=0 ;;
+            --non-interactive) NONINTERACTIVE=1 ;;
+            --set) sets+=("$2"); shift ;;
+            --set=*) sets+=("${1#--set=}") ;;
+            --self-signed) sets+=("TLS_MODE=selfsigned") ;;
+            -h | --help) usage; return ;;
+            *) die "install: unknown option $1" ;;
+        esac
+        shift
+    done
+    if [[ "$NONINTERACTIVE" == 0 ]] && ! tty_available; then
+        die "no terminal for questions: pass --non-interactive with --set KEY=VALUE (at least DOMAIN)"
+    fi
+    check_requirements
+    if ((dry_run == 0)); then
+        check_docker_access
+        [[ $EUID -eq 0 ]] || [[ -w "$(dirname "$DIR")" || -w "$DIR" ]] ||
+            die "cannot write $DIR: run with sudo (or choose another --dir)"
+    fi
+
+    step "Lattice Server in $DIR$([[ $dry_run == 1 ]] && echo '  (dry run: nothing is started)')"
+    mkdir -p "$DIR"
+    chmod 700 "$DIR"
+    read_env "$DIR/settings.env" S
+    local kv
+    for kv in "${sets[@]}"; do
+        [[ "$kv" =~ ^[A-Z][A-Z0-9_]*= ]] || die "--set expects KEY=VALUE, not $kv"
+        S[${kv%%=*}]="${kv#*=}"
+    done
+    collect_settings
+    for kv in "${sets[@]}"; do  # explicit values win over the questions' defaults
+        S[${kv%%=*}]="${kv#*=}"
+    done
+    write_settings
+    ok "settings written to $DIR/settings.env"
+
+    step "Secrets and configuration"
+    generate_secrets
+    sync_pins
+    selfsigned_cert
+    render
+    if ((dry_run)); then
+        mkdir -p "$DIR/.state"
+        if have docker && docker compose version >/dev/null 2>&1; then
+            validate_compose
+        fi
+        print_dns_and_ports
+        step "Dry run finished"
+        say "Everything is in $DIR. Nothing was pulled, started or changed outside that directory."
+        return
+    fi
+    prepare_data_dirs
+    validate_compose
+    print_dns_and_ports
+
+    if ((start == 0)); then
+        say ""
+        say "Not started (--no-start). Start with: lattice-server up"
+        return
+    fi
+    if [[ -z "$(compose ps -q 2>/dev/null)" ]]; then
+        check_ports_free
+    fi
+    if [[ "$NONINTERACTIVE" == 0 && ! -f "$DIR/.state/started" ]]; then
+        echo
+        say "Let's Encrypt needs the DNS records above and ports 80 and 443 to work first."
+        if ! confirm "Start the server now?"; then
+            say "Start later with: lattice-server install (again)"
+            return
+        fi
+    fi
+    start_stack 600
+    touch "$DIR/.state/started"
+    create_admin
+    create_first_token
+    create_draupnir_user
+    print_summary
+    install_link
+}
+
+install_link() {
+    [[ $EUID -eq 0 && -d /usr/local/bin ]] || return 0
+    if [[ ! -e /usr/local/bin/lattice-server || "$(readlink -f /usr/local/bin/lattice-server)" == "$SELF" ]]; then
+        ln -sfn "$SELF" /usr/local/bin/lattice-server
+    fi
+    if [[ "$DIR" != /opt/lattice-server ]]; then
+        say "(this instance is not in /opt/lattice-server: pass --dir $DIR or set LATTICE_DIR)"
+    fi
+}
+
+cmd_apply() {
+    load_instance
+    check_docker_access
+    step "Applying settings and templates"
+    sync_pins
+    selfsigned_cert
+    render
+    prepare_data_dirs
+    validate_compose
+    start_stack
+}
+
+cmd_render() {
+    load_instance
+    sync_pins
+    render "$@"
+}
+
+cmd_doctor() {
+    load_instance
+    local local_only=0 deep=0 args=() token=""
+    while (($#)); do
+        case "$1" in
+            --local) local_only=1 ;;
+            --deep) deep=1 ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    args+=(--homeserver "https://$(setting MATRIX_HOST)$(https_suffix)"
+        --sfu-url "wss://$(setting MATRIX_HOST)$(https_suffix)/livekit-server"
+        --rtc-tcp-port "$(setting LIVEKIT_TCP_PORT 7881)" --rtc-udp-port "$(setting LIVEKIT_UDP_PORT 7882)"
+        --turn-udp-port "$(setting TURN_UDP_PORT 3478)" --turn-tls-port "$(setting TURN_TLS_PORT 5349)")
+    is_yes "$(setting NTFY_ENABLED)" && args+=(--ntfy "https://$(setting NTFY_HOST)$(https_suffix)")
+    is_yes "$(setting COTURN_ENABLED)" && args+=(--coturn-port "$(setting COTURN_PORT 3479)")
+    is_yes "$(setting FEDERATION_ENABLED yes)" || args+=(--no-federation)
+    [[ -n "$(setting PUBLIC_IPV4)" ]] && args+=(--public-ip "$(setting PUBLIC_IPV4)")
+    [[ "$(setting TLS_MODE)" == selfsigned ]] && args+=(--insecure)
+    ((local_only)) && args+=(--resolve-all 127.0.0.1)
+    if ((deep)); then
+        # A short-lived session of the admin, ended again by the doctor
+        token="$(mas_cli manage issue-compatibility-token "$(setting ADMIN_USER admin)" 2>&1 |
+            grep -o 'mct_[A-Za-z0-9_]*' | head -n1 || true)"
+        [[ -n "$token" ]] || die "could not get a token for the deep check (is MAS running?)"
+        args+=(--logout)
+    fi
+    LATTICE_DOCTOR_TOKEN="$token" python3 "$SERVER_DIR/doctor" "$(setting DOMAIN)" "${args[@]}"
+}
+
+cmd_user() {
+    load_instance
+    local sub="${1-}"
+    shift || true
+    case "$sub" in
+        add)
+            local name="${1-}" admin=--no-admin pw
+            [[ -n "$name" ]] || die "usage: lattice-server user add NAME [--admin]"
+            valid_localpart "$name" || die "user names may hold a-z, 0-9 and ._=-/+ only"
+            [[ "${2-}" == --admin ]] && admin=--admin
+            pw="$(rand_password)"
+            mas_cli manage register-user --yes "$name" "$admin" --password "$pw" --ignore-password-complexity >/dev/null
+            ok "created @$name:$(setting DOMAIN)$([[ $admin == --admin ]] && echo ' (admin)')"
+            say "Password: $pw   (shown once; the user changes it at https://$(setting MATRIX_HOST)$(https_suffix)/auth/account/)"
+            ;;
+        password)
+            local name="${1-}" pw
+            [[ -n "$name" ]] || die "usage: lattice-server user password NAME"
+            pw="$(rand_password)"
+            mas_cli manage set-password "$name" "$pw" --ignore-complexity >/dev/null
+            ok "new password for @$name:$(setting DOMAIN): $pw"
+            ;;
+        lock) mas_cli manage lock-user "${1:?usage: lattice-server user lock NAME}" ;;
+        unlock) mas_cli manage unlock-user "${1:?usage: lattice-server user unlock NAME}" ;;
+        *) die "usage: lattice-server user add NAME [--admin] | password NAME | lock NAME | unlock NAME" ;;
+    esac
+}
+
+cmd_token() {
+    load_instance
+    local uses=1 days="" token args=()
+    while (($#)); do
+        case "$1" in
+            --uses) uses="$2"; shift ;;
+            --days) days="$2"; shift ;;
+            *) die "usage: lattice-server token [--uses N] [--days D]" ;;
+        esac
+        shift
+    done
+    [[ "$uses" =~ ^[0-9]+$ ]] || die "--uses expects a number"
+    token="$(rand_hex 12)"
+    args=(--token "$token" --usage-limit "$uses")
+    [[ -n "$days" ]] && args+=(--expires-in "$((days * 86400))")
+    mas_cli manage issue-user-registration-token "${args[@]}" >/dev/null
+    ok "registration token: $token  ($uses sign-up(s)$([[ -n $days ]] && echo ", valid $days days"))"
+    say "Sign up at https://$(setting MATRIX_HOST)$(https_suffix)/auth/register or in Lattice with this token."
+}
+
+# --- versions
+
+cmd_check_updates() {
+    load_instance
+    local quiet=0 rc=0 out args=()
+    while (($#)); do
+        case "$1" in
+            --quiet) quiet=1 ;;
+            --allow-major) args+=(--allow-major) ;;
+            *) die "usage: lattice-server check-updates [--quiet] [--allow-major]" ;;
+        esac
+        shift
+    done
+    out="$(python3 "$LIB/versions.py" check --file "$DIR/versions.env" "${args[@]}")" || rc=$?
+    mkdir -p "$DIR/.state"
+    if ((rc == 10)); then
+        { date -u '+%Y-%m-%d %H:%M UTC'; echo "$out"; } >"$DIR/.state/updates-available"
+    elif ((rc == 0)); then
+        rm -f "$DIR/.state/updates-available"
+    fi
+    if ((quiet == 0 || rc != 0)); then
+        echo "$out"
+        ((rc == 10)) && echo "Apply with: lattice-server update"
+    fi
+    ((rc == 10)) && exit 0
+    exit "$rc"
+}
+
+snapshot_versions() {
+    local stamp="$1" label="$2"
+    mkdir -p "$DIR/versions.history"
+    cp "$DIR/versions.env" "$DIR/versions.history/$stamp-$label.env"
+}
+
+dump_databases() {  # dump_databases TARGET_DIR
+    local target="$1" db
+    mkdir -p "$target"
+    chmod 700 "$target"
+    for db in synapse mas; do
+        compose exec -T postgres pg_dump -U postgres -Fc "$db" >"$target/$db.dump"
+        chmod 600 "$target/$db.dump"
+    done
+    ok "databases dumped to $target"
+}
+
+cmd_update() {
+    load_instance
+    check_docker_access
+    local args=() rc=0 stamp repo_pins=0
+    while (($#)); do
+        case "$1" in
+            --allow-major) args+=(--allow-major) ;;
+            --only) args+=(--only "$2"); shift ;;
+            --repo-pins) repo_pins=1 ;;
+            --yes | -y) ASSUME_YES=1 ;;
+            *) die "usage: lattice-server update [--yes] [--allow-major] [--only KEY,KEY] [--repo-pins]" ;;
+        esac
+        shift
+    done
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    step "Looking up the newest upstream releases"
+    if ((repo_pins)); then
+        diff -u "$DIR/versions.env" "$SERVER_DIR/versions.env" && { ok "same pins as the repository"; return 0; }
+        confirm "Use the repository's pins (above)?" || exit 1
+    else
+        python3 "$LIB/versions.py" check --file "$DIR/versions.env" "${args[@]}" || rc=$?
+        case "$rc" in
+            0) ok "everything is on its newest release"; return 0 ;;
+            10) ;;
+            2) warn "some look-ups failed; only what was found is updated" ;;
+            *) die "version check failed" ;;
+        esac
+        say "Release notes are linked above; read them for breaking changes before you go on."
+        confirm "Update now (backs up the databases first)?" || exit 1
+    fi
+
+    step "Backing up first"
+    snapshot_versions "$stamp" before-update
+    dump_databases "$DIR/backups/pre-update-$stamp"
+
+    step "Updating pins"
+    if ((repo_pins)); then
+        cp "$SERVER_DIR/versions.env" "$DIR/versions.env"
+    else
+        rc=0
+        python3 "$LIB/versions.py" bump --file "$DIR/versions.env" "${args[@]}" || rc=$?
+        ((rc == 10 || rc == 0 || rc == 2)) || die "could not bump the pins"
+    fi
+    render
+    validate_compose
+    start_stack
+    rm -f "$DIR/.state/updates-available"
+
+    step "Checking"
+    if cmd_doctor --local; then
+        ok "update finished"
+    else
+        warn "the doctor found problems after the update"
+        say "Roll back the images with:  lattice-server rollback"
+        say "The databases before the update are in $DIR/backups/pre-update-$stamp"
+        exit 1
+    fi
+}
+
+cmd_rollback() {
+    load_instance
+    check_docker_access
+    local last stamp
+    last="$(find "$DIR/versions.history" -name '*-before-update.env' -printf '%f\n' 2>/dev/null | sort | tail -n1)"
+    [[ -n "$last" ]] || die "no earlier versions in $DIR/versions.history"
+    step "Rolling back to $last"
+    diff -u "$DIR/versions.env" "$DIR/versions.history/$last" || true
+    say ""
+    say "Synapse and MAS migrate their databases forward on start. Older images usually run on a"
+    say "newer schema, but if one refuses, also restore the databases of before the update:"
+    say "  lattice-server restore-db $DIR/backups/pre-update-${last%-before-update.env}"
+    confirm "Go back to these versions?" || exit 1
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    snapshot_versions "$stamp" rolled-back
+    cp "$DIR/versions.history/$last" "$DIR/versions.env"
+    mv "$DIR/versions.history/$last" "$DIR/versions.history/${last%.env}.used"
+    render
+    start_stack
+    ok "rolled back"
+}
+
+cmd_timer() {
+    local action="${1-status}" unit=lattice-server-check-updates
+    case "$action" in
+        enable)
+            [[ $EUID -eq 0 ]] || die "run with sudo"
+            load_instance
+            if have systemctl && [[ -d /run/systemd/system ]]; then
+                cat >/etc/systemd/system/$unit.service <<EOF
+[Unit]
+Description=Lattice Server: look for new upstream releases (reports only, changes nothing)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart="$SELF" --dir "$DIR" check-updates --quiet
+EOF
+                cat >/etc/systemd/system/$unit.timer <<EOF
+[Unit]
+Description=Weekly check for Lattice Server updates
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+                chmod 644 /etc/systemd/system/$unit.service /etc/systemd/system/$unit.timer
+                systemctl daemon-reload
+                systemctl enable --now $unit.timer
+                ok "weekly check enabled; results: journalctl -u $unit, and lattice-server status"
+            else
+                printf '#!/bin/sh\nexec %q --dir %q check-updates --quiet\n' "$SELF" "$DIR" >/etc/cron.weekly/$unit
+                chmod 755 /etc/cron.weekly/$unit
+                ok "weekly check enabled in /etc/cron.weekly/$unit"
+            fi
+            ;;
+        disable)
+            [[ $EUID -eq 0 ]] || die "run with sudo"
+            if have systemctl && [[ -f /etc/systemd/system/$unit.timer ]]; then
+                systemctl disable --now $unit.timer || true
+                rm -f /etc/systemd/system/$unit.service /etc/systemd/system/$unit.timer
+                systemctl daemon-reload
+            fi
+            rm -f /etc/cron.weekly/$unit
+            ok "weekly check disabled"
+            ;;
+        status)
+            if have systemctl && [[ -f /etc/systemd/system/$unit.timer ]]; then
+                systemctl list-timers $unit.timer --no-pager
+            elif [[ -f /etc/cron.weekly/$unit ]]; then
+                say "enabled via /etc/cron.weekly/$unit"
+            else
+                say "not enabled (lattice-server timer enable)"
+            fi
+            ;;
+        *) die "usage: lattice-server timer enable|disable|status" ;;
+    esac
+}
+
+# --- backups
+
+cmd_backup() {
+    load_instance
+    check_docker_access
+    local media=1 stamp work archive
+    [[ "${1-}" == --no-media ]] && media=0
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    work="$DIR/backups/.work-$stamp"
+    archive="$DIR/backups/lattice-backup-$stamp.tar"
+    step "Backup"
+    dump_databases "$work"
+    local paths=(settings.env secrets.env versions.env config/synapse/homeserver.d config/mas/config.local.yaml
+        data/traefik data/ntfy data/draupnir data/synapse)
+    [[ -f "$DIR/compose.override.yaml" ]] && paths+=(compose.override.yaml)
+    local excludes=()
+    ((media)) || excludes+=(--exclude=data/synapse/media_store)
+    tar -C "$DIR" "${excludes[@]}" -czf "$work/instance.tar.gz" "${paths[@]}"
+    tar -C "$work" -cf "$archive" synapse.dump mas.dump instance.tar.gz
+    chmod 600 "$archive"
+    rm -rf "$work"
+    ok "$archive ($(du -h "$archive" | cut -f1))"
+    say "It holds secrets.env: keep it as private as the server. Copy it off this machine."
+}
+
+cmd_restore_db() {  # restore-db DIR-with-dumps
+    load_instance
+    check_docker_access
+    local src="${1-}" db
+    [[ -f "$src/synapse.dump" && -f "$src/mas.dump" ]] || die "usage: lattice-server restore-db DIR (with synapse.dump and mas.dump)"
+    confirm "Replace the current databases with $src?" || exit 1
+    step "Restoring the databases"
+    compose stop synapse mas lk-jwt-service >/dev/null
+    for db in synapse mas; do
+        compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -q \
+            -c "DROP DATABASE IF EXISTS $db WITH (FORCE);" \
+            -c "CREATE DATABASE $db OWNER $db ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;"
+        compose exec -T postgres pg_restore -U postgres --no-owner --role="$db" --exit-on-error -d "$db" <"$src/$db.dump"
+        ok "$db restored"
+    done
+    # One-time keys may have been handed out after the dump: drop them, clients upload new ones
+    compose exec -T postgres psql -U postgres -d synapse -q -c 'TRUNCATE e2e_one_time_keys_json;'
+    compose up -d >/dev/null
+    wait_ready
+}
+
+cmd_restore() {
+    local archive="${1-}" stamp work
+    [[ -f "$archive" ]] || die "usage: lattice-server restore BACKUP.tar"
+    archive="$(readlink -f "$archive")"
+    check_requirements
+    check_docker_access
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    mkdir -p "$DIR"
+    chmod 700 "$DIR"
+    if [[ -f "$DIR/settings.env" ]]; then
+        confirm "Replace the Lattice Server in $DIR with $archive?" || exit 1
+        compose down || true
+    fi
+    work="$DIR/backups/.restore-$stamp"
+    mkdir -p "$work"
+    tar -C "$work" -xf "$archive"
+    step "Restoring files"
+    if [[ -n "$(find "$DIR/data/postgres" -mindepth 1 -maxdepth 1 2>/dev/null | head -n1)" ]]; then
+        mv "$DIR/data/postgres" "$DIR/data/postgres.before-restore-$stamp"
+        say "the old database files are kept in data/postgres.before-restore-$stamp"
+    fi
+    tar -C "$DIR" -xzf "$work/instance.tar.gz"
+    load_instance
+    sync_pins
+    selfsigned_cert
+    render
+    prepare_data_dirs
+    step "Restoring the databases"
+    compose up -d postgres
+    local deadline=$((SECONDS + 120))
+    until compose exec -T postgres pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 &&
+        compose exec -T postgres psql -U postgres -lqt 2>/dev/null | cut -d'|' -f1 | grep -qw mas; do
+        ((SECONDS < deadline)) || die "PostgreSQL did not come up"
+        sleep 2
+    done
+    ASSUME_YES=1 cmd_restore_db "$work"
+    rm -rf "$work"
+    touch "$DIR/.state/started" "$DIR/.state/admin-created"
+    ok "restored; check with: lattice-server doctor"
+}
+
+# --- everyday
+
+cmd_status() {
+    load_instance
+    compose ps
+    if [[ -f "$DIR/.state/updates-available" ]]; then
+        echo
+        echo "Updates available (checked $(head -n1 "$DIR/.state/updates-available")):"
+        tail -n +2 "$DIR/.state/updates-available" | grep -- '->' || true
+        echo "Apply with: lattice-server update"
+    fi
+}
+
+usage() {
+    cat <<EOF
+Lattice Server: a Matrix server on which Lattice works fully, from official upstream images.
+
+Usage: lattice-server [--dir DIR] [--yes] COMMAND [options]
+
+Setting up
+  install [--non-interactive] [--set KEY=VALUE]... [--no-start] [--dry-run] [--self-signed]
+                         ask the questions, generate secrets, write the configuration, open
+                         nothing but the instance directory, start, create the admin and a
+                         registration token. Safe to run again (keeps secrets and accounts).
+  apply                  render the configuration again (after editing settings.env or
+                         pulling a newer Lattice Server) and restart what changed
+  render [--dry-run]     only write the configuration files
+  info                   DNS records and ports
+
+Running
+  up | down | restart [SERVICE] | ps | logs [SERVICE] | status
+  compose ARGS...        docker compose with this instance's files
+  doctor [--local] [--deep]
+                         check the server from outside (--local: ignore DNS, ask this machine;
+                         --deep: also a real call token with a short-lived admin session)
+
+Accounts
+  user add NAME [--admin] | user password NAME | user lock NAME | user unlock NAME
+  token [--uses N] [--days D]   a registration token
+
+Staying current
+  check-updates [--quiet]       newest stable upstream releases, with release notes (changes nothing)
+  update [--allow-major] [--only KEYS] [--repo-pins]
+                                back up the databases, bump the pins, pull, restart, run the doctor
+  rollback                      back to the versions before the last update
+  timer enable|disable|status   weekly check-updates (systemd timer, or cron)
+
+Backups
+  backup [--no-media]     databases + settings, secrets, media and state in one archive
+  restore BACKUP.tar      onto this machine or a new one
+  restore-db DIR          only the databases (e.g. backups/pre-update-...)
+
+Instance directory: $DIR (change with --dir or LATTICE_DIR)
+EOF
+}
+
+main() {
+    local args=()
+    while (($#)); do
+        case "$1" in
+            --dir) DIR="$(readlink -m "$2")"; shift ;;
+            --dir=*) DIR="$(readlink -m "${1#--dir=}")" ;;
+            --yes | -y) ASSUME_YES=1 ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    set -- "${args[@]+"${args[@]}"}"
+    local cmd="${1-help}"
+    shift || true
+    case "$cmd" in
+        install) cmd_install "$@" ;;
+        apply) cmd_apply ;;
+        render) cmd_render "$@" ;;
+        info) load_instance; print_dns_and_ports ;;
+        up) load_instance; start_stack ;;
+        down) load_instance; compose down ;;
+        restart) load_instance; compose restart "$@" ;;
+        ps) load_instance; compose ps "$@" ;;
+        logs) load_instance; compose logs --tail=200 -f "$@" ;;
+        status) cmd_status ;;
+        compose) load_instance; compose "$@" ;;
+        doctor)
+            # The doctor's own exit status (1 = something failed) is the command's
+            local rc=0
+            cmd_doctor "$@" || rc=$?
+            exit "$rc"
+            ;;
+        user) cmd_user "$@" ;;
+        token) cmd_token "$@" ;;
+        check-updates) cmd_check_updates "$@" ;;
+        update) cmd_update "$@" ;;
+        rollback) cmd_rollback ;;
+        timer) cmd_timer "$@" ;;
+        backup) cmd_backup "$@" ;;
+        restore) cmd_restore "$@" ;;
+        restore-db) cmd_restore_db "$@" ;;
+        help | -h | --help) usage ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"

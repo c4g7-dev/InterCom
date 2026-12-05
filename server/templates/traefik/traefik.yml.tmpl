@@ -1,0 +1,62 @@
+# Lattice Server: Traefik static configuration, generated from server/templates/traefik/traefik.yml.tmpl.
+# The routes are in dynamic/lattice.yml (file provider: Traefik needs no access to Docker).
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+log:
+  level: INFO
+
+entryPoints:
+  web:
+    address: ":${HTTP_PORT}"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+
+  websecure:
+    address: ":${HTTPS_PORT}"
+    http:
+      # Matrix paths carry encoded characters (%23 in room aliases, %2F in some event IDs).
+      # Allowed by default since Traefik 3.6.7; set explicitly so that a future default cannot
+      # break Matrix.
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: true
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+#%if HTTP3_ENABLED
+    http3: {}
+#%endif
+    transport:
+      respondingTimeouts:
+        # Long enough for a large upload over a slow line (the default is 60 s).
+        readTimeout: 1h
+
+  # TURN over TLS for LiveKit: Traefik terminates TLS with the same certificate and passes
+  # plain TCP on to LiveKit's TURN server (turn.external_tls in livekit.yaml).
+  turn:
+    address: ":${TURN_TLS_PORT}"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+#%if TLS_LETSENCRYPT
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+#%if ACME_EMAIL_SET
+      email: "${ACME_EMAIL}"
+#%endif
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        entryPoint: web
+#%endif

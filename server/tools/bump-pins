@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Keeps Lattice Server's pins current, for maintainers and CI.
+#
+#   server/tools/bump-pins            report newer upstream releases (changes nothing)
+#   server/tools/bump-pins --write    bump server/versions.env and print the diff
+#   server/tools/bump-pins --verify   every pin is a version (no :latest) and exists upstream
+#
+# Holds back major versions unless --allow-major is passed. Also reports how far the playbook
+# submodule (server/playbook) is behind upstream. Exit status: 0 nothing to do, 10 updates
+# found (or written), 2 a look-up failed, 1 verification failed.
+set -euo pipefail
+
+SERVER_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+PINS="$SERVER_DIR/versions.env"
+mode=check
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --write) mode=bump ;;
+        --verify) mode=verify ;;
+        --allow-major) args+=(--allow-major) ;;
+        -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown option $arg" >&2; exit 2 ;;
+    esac
+done
+
+rc=0
+case "$mode" in
+    check) python3 "$SERVER_DIR/lib/versions.py" check --file "$PINS" "${args[@]+"${args[@]}"}" || rc=$? ;;
+    bump) python3 "$SERVER_DIR/lib/versions.py" bump --file "$PINS" "${args[@]+"${args[@]}"}" || rc=$? ;;
+    verify) python3 "$SERVER_DIR/lib/versions.py" verify --file "$PINS" || rc=$?; exit "$rc" ;;
+esac
+
+# The playbook submodule: compare the recorded commit with upstream's branch head
+repo="$(dirname "$SERVER_DIR")"
+pinned="$(git -C "$repo" ls-files -s server/playbook 2>/dev/null | awk '{print $2}')"
+url="$(git -C "$repo" config -f .gitmodules submodule.server/playbook.url || true)"
+branch="$(git -C "$repo" config -f .gitmodules submodule.server/playbook.branch || echo master)"
+if [[ -n "$pinned" && -n "$url" ]]; then
+    head="$(git ls-remote "$url" "refs/heads/$branch" 2>/dev/null | cut -f1 || true)"
+    echo
+    if [[ -z "$head" ]]; then
+        echo "  playbook submodule: could not reach $url"
+    elif [[ "$head" == "$pinned" ]]; then
+        echo "  playbook submodule: on upstream $branch (${pinned:0:12})"
+    else
+        echo "  playbook submodule: ${pinned:0:12} -> ${head:0:12} (upstream $branch moved;"
+        echo "    git -C server/playbook fetch --depth 1 origin $head && git -C server/playbook checkout $head,"
+        echo "    read its CHANGELOG.md, then commit the submodule)"
+        ((rc == 0)) && rc=10
+    fi
+fi
+exit "$rc"

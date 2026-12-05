@@ -1,0 +1,63 @@
+# Lattice preset for matrix-docker-ansible-deploy (https://github.com/spantaleev/matrix-docker-ansible-deploy)
+#
+# The playbook itself is the git submodule server/playbook, unchanged upstream code. This file
+# is the whole of what Lattice adds: the settings Lattice's apps need. `lattice-playbook init`
+# links it into your inventory as host_vars/<host>/lattice.yml; Ansible reads it before your
+# vars.yml (alphabetical order), so anything you set in vars.yml wins.
+#
+# Keep it short: every line here is a line that can drift from upstream.
+
+# --- Accounts: Matrix Authentication Service (OAuth 2.0 sign-in, QR sign-in on Android)
+matrix_authentication_service_enabled: true
+matrix_authentication_service_config_account_password_registration_enabled: true
+matrix_authentication_service_config_account_password_registration_token_required: true
+# No mail server is set up by default; registration does not ask for an address
+matrix_authentication_service_config_account_password_registration_email_required: false
+
+# --- Calls, voice channels, screen share (MatrixRTC with LiveKit)
+# Lattice brings its own Element Call, so the playbook's Element Call web app is not needed,
+# only the MatrixRTC backend: LiveKit and the MatrixRTC Authorization Service (lk-jwt-service).
+matrix_rtc_enabled: true
+matrix_element_call_enabled: false
+
+# Lattice for Android needs the `livekit` transport with `livekit_service_url`; a stable
+# `m.livekit` entry ahead of it (the playbook's default) makes it pick a transport it cannot
+# use. Same list as the playbook's default, without that first entry.
+matrix_synapse_matrix_rtc_transports_default: |-
+  {{
+    [
+      {'type': 'livekit', 'livekit_service_url': matrix_synapse_matrix_rtc_transports_livekit_url}
+      | combine({'url': matrix_synapse_matrix_rtc_transports_livekit_sfu_url} if matrix_synapse_matrix_rtc_transports_livekit_sfu_url != '' else {})
+    ] if matrix_synapse_matrix_rtc_transports_livekit_url != '' else []
+  }}
+
+# Codecs Lattice uses (merged into the playbook's LiveKit configuration). VP9 and AV1 need far
+# fewer bits than VP8 for shared text and code, which matters for 1440p screen shares.
+livekit_server_configuration_extension_yaml: |
+  room:
+    enabled_codecs:
+      - mime: audio/opus
+      - mime: audio/red
+      - mime: video/vp8
+      - mime: video/h264
+      - mime: video/vp9
+      - mime: video/av1
+
+# --- Push: ntfy as the UnifiedPush distributor of Lattice for Android (no Google services)
+ntfy_enabled: true
+
+# --- Media
+matrix_synapse_max_upload_size_mb: 512
+# Long enough for a large upload over a slow line
+traefik_config_entrypoint_web_secure_transport_respondingTimeouts_readTimeout: 1h
+
+# --- Clients: Lattice is the client; a web client is optional (set to true in vars.yml)
+matrix_client_element_enabled: false
+
+# --- Network MTU
+# If the server's uplink has an MTU below 1500 (GRE, WireGuard, PPPoE, some clouds), calls
+# break in odd ways (video freezes, screen share never arrives). The playbook creates its Docker
+# networks with MTU 1500; create them yourself first with the uplink's MTU, e.g. for 1400:
+#   docker network create -o com.docker.network.driver.mtu=1400 traefik
+#   docker network create -o com.docker.network.driver.mtu=1400 matrix-addons
+# (before the first `lattice-playbook install`). See server/README.md, "Playbook preset".

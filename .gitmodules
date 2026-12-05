@@ -18,3 +18,9 @@
 	path = matrix-rust-rtc
 	url = https://github.com/c4g7-dev/lattice-matrix-rust-rtc.git
 	branch = intercom
+[submodule "server/playbook"]
+	path = server/playbook
+	url = https://github.com/spantaleev/matrix-docker-ansible-deploy.git
+	branch = master
+	shallow = true
+	update = none

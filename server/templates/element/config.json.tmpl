@@ -1,0 +1,26 @@
+{
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "${MATRIX_URL}",
+      "server_name": "${DOMAIN}"
+    }
+  },
+  "disable_custom_urls": false,
+  "disable_guests": true,
+  "brand": "Element",
+  "room_directory": {
+    "servers": ["${DOMAIN}"]
+  },
+  "features": {
+    "feature_video_rooms": true,
+    "feature_element_call_video_rooms": true,
+    "feature_group_calls": true
+  },
+  "element_call": {
+    "use_exclusively": true
+  },
+  "setting_defaults": {
+    "UIFeature.feedback": false
+  },
+  "show_labs_settings": true
+}

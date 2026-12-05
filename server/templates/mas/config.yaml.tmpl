@@ -1,0 +1,67 @@
+# Lattice Server: Matrix Authentication Service configuration, generated from
+# server/templates/mas/config.yaml.tmpl. Do not edit: your own settings go into
+# config.local.yaml next to this file, which MAS reads after it (MAS_CONFIG).
+# Reference: https://element-hq.github.io/matrix-authentication-service/reference/configuration.html
+
+http:
+  public_base: "${MAS_URL}"
+  issuer: "${MAS_URL}"
+  listeners:
+    - name: web
+      prefix: /auth
+      resources:
+        - name: discovery
+        - name: human
+        - name: oauth
+        - name: compat
+        - name: graphql
+        - name: assets
+      binds:
+        - address: "0.0.0.0:8080"
+    - name: internal
+      resources:
+        - name: health
+      binds:
+        - address: "127.0.0.1:8081"
+  # Traefik is the only proxy in front of MAS; it sits in this private range
+  trusted_proxies:
+    - ${LATTICE_SUBNET}
+
+database:
+  host: postgres
+  port: 5432
+  username: mas
+  password: "${MAS_DB_PASSWORD}"
+  database: mas
+  ssl_mode: disable
+
+matrix:
+  kind: synapse
+  homeserver: "${DOMAIN}"
+  endpoint: "http://synapse:8008"
+  secret_file: /run/secrets/mas_matrix_secret
+
+secrets:
+  encryption_file: /run/secrets/mas_encryption
+  keys:
+    - key_file: /run/secrets/mas_rsa_key
+    - key_file: /run/secrets/mas_ec_key
+
+passwords:
+  enabled: true
+  minimum_complexity: 3
+  schemes:
+    - version: 1
+      algorithm: argon2id
+
+account:
+  password_registration_enabled: ${REGISTRATION_ENABLED}
+  # No mail server is set up by default; registration does not ask for an address
+  password_registration_email_required: false
+  password_registration_token_required: ${REGISTRATION_TOKEN_REQUIRED}
+  password_change_allowed: true
+  # Needs a mail server (see config.local.yaml)
+  password_recovery_enabled: false
+  login_with_email_allowed: false
+  displayname_change_allowed: true
+  account_deactivation_allowed: true

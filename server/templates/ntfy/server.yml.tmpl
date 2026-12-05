@@ -1,0 +1,40 @@
+# Lattice Server: ntfy, as the UnifiedPush distributor for Lattice for Android (which has no
+# Firebase). Generated from server/templates/ntfy/server.yml.tmpl.
+# Reference: https://docs.ntfy.sh/config/
+#
+# In the ntfy app on the phone: Settings -> Default server -> ${NTFY_URL}
+# Synapse pushes to ${NTFY_URL}/_matrix/push/v1/notify (ntfy's built-in Matrix gateway).
+
+base-url: "${NTFY_URL}"
+listen-http: ":8080"
+behind-proxy: true
+proxy-trusted-hosts: "${TRAEFIK_IP}"
+
+cache-file: /var/lib/ntfy/cache.db
+cache-duration: "12h"
+auth-file: /var/lib/ntfy/user.db
+
+#%if NTFY_PRIVATE
+# Private: nobody subscribes without an account; servers may still publish to UnifiedPush
+# topics, which is how push works. Accounts for the phones (entered in the ntfy app):
+#   lattice-server compose exec ntfy ntfy user add NAME
+#   lattice-server compose exec ntfy ntfy access NAME 'up*' read-write
+auth-default-access: deny-all
+auth-access:
+  - "*:up*:write-only"
+enable-login: true
+#%else
+# Open, like ntfy.sh: anybody can use it, rate limited. UnifiedPush topics have long random names.
+auth-default-access: read-write
+#%endif
+enable-signup: false
+
+# A push-only server: no web app
+web-root: disable
+# Do not forward poll requests to ntfy.sh (that is only for iOS, which Lattice does not have)
+upstream-base-url: ""
+
+# UnifiedPush messages count against the phone that subscribed, not against the homeserver
+# that publishes them for everybody; the homeserver's own requests are not rate limited.
+visitor-subscriber-rate-limiting: true
+visitor-request-limit-exempt-hosts: "${LATTICE_SUBNET}"

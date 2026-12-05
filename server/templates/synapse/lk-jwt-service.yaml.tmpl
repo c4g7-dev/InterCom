@@ -1,0 +1,16 @@
+# Lattice Server: application service registration of lk-jwt-service (the MatrixRTC
+# Authorization Service), read by Synapse and by lk-jwt-service itself.
+# https://github.com/element-hq/lk-jwt-service/blob/main/docs/configuration.md
+id: lk-jwt-service
+as_token: "${LK_JWT_AS_TOKEN}"
+hs_token: "${LK_JWT_HS_TOKEN}"
+sender_localpart: _lk_jwt_service
+namespaces:
+  users:
+    - exclusive: false
+      regex: ".*"
+# No event traffic is needed
+url: null
+io.element.msc4502.scopes: ["urn:matrix:client:io.element.msc4502:rooms:is_joined"]
+io.element.msc4512.proxy_prefix: "rtc/livekit"
+io.element.msc4512.proxy_url: "http://lk-jwt-service:8080"

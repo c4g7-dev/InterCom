@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+"""Lattice Server doctor: checks a Matrix server from the outside, the way Lattice uses it.
+
+    doctor example.org                      # from any machine with Python 3.8+
+    doctor example.org --token syt_...      # also the calls path, with an access token
+    lattice-server doctor                   # on the server: fills in everything, --deep included
+
+It checks discovery (.well-known), the client API, Matrix Authentication Service, federation,
+the MatrixRTC transports, the MatrixRTC Authorization Service (lk-jwt-service), the LiveKit
+WebSocket and media ports, TURN and the ntfy push gateway. Every line says PASS, WARN or FAIL;
+a FAIL comes with how to fix it. Exit status: 0 without failures, 1 with.
+
+With --token (or --deep through lattice-server) it also creates a private room named
+"lattice-doctor", asks lk-jwt-service for a LiveKit token the way Lattice for Android does,
+opens the LiveKit WebSocket with it, and leaves and forgets the room again.
+
+Standard library only; nothing is installed or sent anywhere but the server under test.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import socket
+import ssl
+import struct
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+TIMEOUT = 10
+UA = "lattice-server-doctor/1"
+
+# --------------------------------------------------------------------------------------------
+# Output
+
+
+class Report:
+    def __init__(self, color: bool):
+        self.color = color
+        self.counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "INFO": 0}
+
+    def _tag(self, kind: str) -> str:
+        if not self.color:
+            return kind
+        code = {"PASS": "32", "WARN": "33", "FAIL": "31", "INFO": "36"}[kind]
+        return f"\033[1;{code}m{kind}\033[0m"
+
+    def line(self, kind: str, what: str, detail: str = "", fix: str = "") -> None:
+        self.counts[kind] += 1
+        text = f"  {self._tag(kind)}  {what}"
+        if detail:
+            text += f": {detail}"
+        print(text)
+        if fix and kind in ("FAIL", "WARN"):
+            for i, part in enumerate(fix.split("\n")):
+                print(f"        {'fix: ' if i == 0 else '     '}{part}")
+
+    def section(self, title: str) -> None:
+        print(f"\n{title}")
+
+    def ok(self, what, detail=""):
+        self.line("PASS", what, detail)
+
+    def warn(self, what, detail="", fix=""):
+        self.line("WARN", what, detail, fix)
+
+    def fail(self, what, detail="", fix=""):
+        self.line("FAIL", what, detail, fix)
+
+    def info(self, what, detail=""):
+        self.line("INFO", what, detail)
+
+
+# --------------------------------------------------------------------------------------------
+# Name resolution overrides (like curl --resolve), for testing before DNS exists
+
+_RESOLVE: Dict[str, str] = {}
+_RESOLVE_ALL: Optional[str] = None
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _getaddrinfo(host, port, *args, **kwargs):
+    target = None
+    if isinstance(host, str):
+        target = _RESOLVE.get(host.lower()) or _RESOLVE_ALL
+    return _orig_getaddrinfo(target or host, port, *args, **kwargs)
+
+
+socket.getaddrinfo = _getaddrinfo
+
+
+# --------------------------------------------------------------------------------------------
+# HTTP
+
+
+class Response:
+    def __init__(self, status: int, headers: Dict[str, str], body: bytes, error: str = ""):
+        self.status = status
+        self.headers = {k.lower(): v for k, v in headers.items()}
+        self.body = body
+        self.error = error
+
+    def json(self) -> Any:
+        try:
+            return json.loads(self.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # report redirects instead of following them
+        return None
+
+
+class Http:
+    def __init__(self, insecure: bool):
+        self.ctx = ssl.create_default_context()
+        if insecure:
+            self.ctx.check_hostname = False
+            self.ctx.verify_mode = ssl.CERT_NONE
+        self.follow = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ctx))
+        self.nofollow = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ctx), _NoRedirect)
+
+    def request(self, method: str, url: str, body: Any = None, token: str = "", follow: bool = True,
+                headers: Optional[Dict[str, str]] = None) -> Response:
+        data = None
+        hdrs = {"User-Agent": UA, "Accept": "application/json", **(headers or {})}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        if token:
+            hdrs["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+        opener = self.follow if follow else self.nofollow
+        try:
+            with opener.open(req, timeout=TIMEOUT) as resp:
+                return Response(resp.status, dict(resp.headers), resp.read())
+        except urllib.error.HTTPError as e:
+            return Response(e.code, dict(e.headers or {}), e.read() if e.fp else b"")
+        except ssl.SSLCertVerificationError as e:
+            return Response(0, {}, b"", f"certificate not valid: {e.verify_message}")
+        except (urllib.error.URLError, OSError) as e:
+            reason = getattr(e, "reason", e)
+            return Response(0, {}, b"", str(reason))
+
+    def get(self, url, **kw) -> Response:
+        return self.request("GET", url, **kw)
+
+    def post(self, url, body=None, **kw) -> Response:
+        return self.request("POST", url, body=body if body is not None else {}, **kw)
+
+
+def errcode(resp: Response) -> str:
+    data = resp.json()
+    if isinstance(data, dict):
+        return str(data.get("errcode", ""))
+    return ""
+
+
+def describe(resp: Response) -> str:
+    if resp.status == 0:
+        return resp.error
+    code = errcode(resp)
+    return f"HTTP {resp.status}" + (f" {code}" if code else "")
+
+
+# --------------------------------------------------------------------------------------------
+# TLS, WebSocket, STUN
+
+
+def tls_certificate(host: str, port: int, insecure: bool) -> Tuple[Optional[int], str]:
+    """Days until the certificate of host:port expires, or None and the problem."""
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as s:
+                cert = s.getpeercert()
+                if not cert:  # unverified mode returns {}
+                    return -1, "not verified (--insecure)"
+                expires = ssl.cert_time_to_seconds(cert["notAfter"])
+                return int((expires - time.time()) // 86400), cert.get("notAfter", "")
+    except ssl.SSLCertVerificationError as e:
+        return None, f"certificate not valid: {e.verify_message}"
+    except (OSError, ssl.SSLError) as e:
+        return None, str(e)
+
+
+def websocket_status(url: str, insecure: bool, path_suffix: str = "", query: str = "") -> Tuple[int, str]:
+    """Opens a WebSocket handshake; returns (HTTP status, status line or error)."""
+    u = urllib.parse.urlparse(url)
+    host = u.hostname or ""
+    port = u.port or (443 if u.scheme == "wss" else 80)
+    path = (u.path.rstrip("/") + path_suffix) or "/"
+    if query:
+        path += "?" + query
+    key = base64.b64encode(os.urandom(16)).decode()
+    req = (f"GET {path} HTTP/1.1\r\nHost: {host}{'' if port in (80, 443) else ':' + str(port)}\r\n"
+           f"User-Agent: {UA}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    try:
+        raw = socket.create_connection((host, port), timeout=TIMEOUT)
+        sock: socket.socket = raw
+        if u.scheme == "wss":
+            ctx = ssl.create_default_context()
+            if insecure:
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(raw, server_hostname=host)
+        with sock:
+            sock.sendall(req.encode())
+            data = b""
+            while b"\r\n" not in data and len(data) < 4096:
+                chunk = sock.recv(1024)
+                if not chunk:
+                    break
+                data += chunk
+        line = data.split(b"\r\n", 1)[0].decode("latin-1")
+        parts = line.split(" ")
+        return (int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0), line
+    except (OSError, ssl.SSLError) as e:
+        return 0, str(e)
+
+
+STUN_MAGIC = 0x2112A442
+
+
+def _stun_request() -> Tuple[bytes, bytes]:
+    tid = os.urandom(12)
+    return struct.pack("!HHI", 0x0001, 0, STUN_MAGIC) + tid, tid
+
+
+def _stun_parse(data: bytes, tid: bytes) -> Optional[str]:
+    """The XOR-MAPPED-ADDRESS of a Binding success response, or '' if none, None if not one."""
+    if len(data) < 20:
+        return None
+    mtype, length, magic = struct.unpack("!HHI", data[:8])
+    if magic != STUN_MAGIC or data[8:20] != tid or mtype != 0x0101:
+        return None
+    pos = 20
+    while pos + 4 <= 20 + length and pos + 4 <= len(data):
+        atype, alen = struct.unpack("!HH", data[pos:pos + 4])
+        value = data[pos + 4:pos + 4 + alen]
+        if atype == 0x0020 and len(value) >= 8 and value[1] == 0x01:
+            port = struct.unpack("!H", value[2:4])[0] ^ (STUN_MAGIC >> 16)
+            addr = struct.unpack("!I", value[4:8])[0] ^ STUN_MAGIC
+            return f"{socket.inet_ntoa(struct.pack('!I', addr))}:{port}"
+        pos += 4 + alen + ((4 - alen % 4) % 4)
+    return ""
+
+
+def stun_udp(host: str, port: int, tries: int = 3) -> Tuple[bool, str]:
+    try:
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+    except OSError as e:
+        return False, str(e)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(2)
+        for _ in range(tries):
+            msg, tid = _stun_request()
+            try:
+                s.sendto(msg, addr)
+                data, _ = s.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError as e:
+                return False, str(e)
+            mapped = _stun_parse(data, tid)
+            if mapped is not None:
+                return True, mapped
+        return False, "no answer"
+
+
+def stun_tls(host: str, port: int, insecure: bool) -> Tuple[bool, str]:
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as s:
+                msg, tid = _stun_request()
+                s.sendall(msg)
+                s.settimeout(5)
+                data = s.recv(2048)
+                mapped = _stun_parse(data, tid)
+                if mapped is None:
+                    return False, "TLS works, but no STUN answer"
+                return True, mapped or "answered"
+    except ssl.SSLCertVerificationError as e:
+        return False, f"certificate not valid: {e.verify_message}"
+    except (OSError, ssl.SSLError) as e:
+        return False, str(e)
+
+
+def tcp_open(host: str, port: int) -> Tuple[bool, str]:
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT):
+            return True, "accepts connections"
+    except OSError as e:
+        return False, str(e)
+
+
+# --------------------------------------------------------------------------------------------
+# The checks
+
+
+class Doctor:
+    def __init__(self, args, report: Report):
+        self.a = args
+        self.r = report
+        self.http = Http(args.insecure)
+        self.base_url = ""  # https://matrix.example.org[:port]
+        self.matrix_host = ""
+        self.matrix_port = 443
+        self.issuer = ""
+        self.service_url = ""  # livekit_service_url
+        self.sfu_url = ""
+        self.sfu_confirmed = False  # the SFU answered where we looked
+        self.federation_base = ""   # https://host:port from .well-known/matrix/server
+        self.user_id = ""
+
+    # --- discovery
+    def wellknown(self) -> None:
+        r, a = self.r, self.a
+        r.section(f"Discovery ({a.domain})")
+        resp = self.http.get(f"https://{a.domain}/.well-known/matrix/server")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and data.get("m.server"):
+            r.ok(".well-known/matrix/server", data["m.server"])
+            target = str(data["m.server"])
+            self.federation_base = f"https://{target if ':' in target else target + ':8448'}"
+        elif a.no_federation:
+            r.info(".well-known/matrix/server", f"{describe(resp)} (federation is off)")
+        else:
+            r.fail(".well-known/matrix/server", describe(resp) if resp.status != 200 else "no m.server",
+                   f"serve {{\"m.server\": \"matrix.{a.domain}:443\"}} at https://{a.domain}/.well-known/matrix/server\n"
+                   "(lattice-server does this when the domain points at the server; otherwise put the file\n"
+                   "on the website of the domain, see server/README.md, DNS)")
+
+        resp = self.http.get(f"https://{a.domain}/.well-known/matrix/client")
+        data = resp.json()
+        if resp.status != 200 or not isinstance(data, dict):
+            r.fail(".well-known/matrix/client", describe(resp),
+                   f"serve the client discovery file at https://{a.domain}/.well-known/matrix/client")
+            self.base_url = a.homeserver or f"https://matrix.{a.domain}"
+            r.info("continuing with", self.base_url)
+        else:
+            self.base_url = ((data.get("m.homeserver") or {}).get("base_url") or "").rstrip("/")
+            if self.base_url:
+                r.ok(".well-known/matrix/client", f"homeserver {self.base_url}")
+            else:
+                r.fail(".well-known/matrix/client", "no m.homeserver.base_url", "add m.homeserver.base_url")
+                self.base_url = a.homeserver or f"https://matrix.{a.domain}"
+            if resp.headers.get("access-control-allow-origin") == "*":
+                r.ok("CORS on .well-known/matrix/client", "Access-Control-Allow-Origin: *")
+            else:
+                r.warn("CORS on .well-known/matrix/client", "header missing",
+                       "send Access-Control-Allow-Origin: * (web clients cannot read the file without it)")
+            foci = data.get("org.matrix.msc4143.rtc_foci") or []
+            lk = [f for f in foci if isinstance(f, dict) and f.get("type") == "livekit" and f.get("livekit_service_url")]
+            if lk:
+                self.service_url = lk[0]["livekit_service_url"].rstrip("/")
+                r.ok("rtc_foci (calls in Lattice for the desktop)", f"livekit {self.service_url}")
+            else:
+                r.warn("rtc_foci (calls in Lattice for the desktop)", "no livekit entry with livekit_service_url",
+                       "add \"org.matrix.msc4143.rtc_foci\": [{\"type\": \"livekit\", \"livekit_service_url\": "
+                       "\"https://matrix.<domain>/livekit-jwt-service\"}]\n(Element Call inside the desktop app reads it)")
+            auth = data.get("org.matrix.msc2965.authentication") or {}
+            if auth.get("issuer"):
+                r.ok("authentication issuer in .well-known", auth["issuer"])
+        if a.homeserver and a.homeserver.rstrip("/") != self.base_url:
+            r.warn("homeserver", f"discovery says {self.base_url}, expected {a.homeserver}")
+        u = urllib.parse.urlparse(self.base_url)
+        self.matrix_host = u.hostname or ""
+        self.matrix_port = u.port or 443
+
+    # --- client API and MAS
+    def client_api(self) -> None:
+        r = self.r
+        r.section(f"Client API ({self.base_url})")
+        days, info = tls_certificate(self.matrix_host, self.matrix_port, self.a.insecure)
+        if days is None:
+            r.fail(f"TLS certificate of {self.matrix_host}", info,
+                   "check that ports 80 and 443 reach the server and DNS points at it; Traefik's log:\n"
+                   "lattice-server logs traefik")
+        elif days == -1:
+            r.info(f"TLS certificate of {self.matrix_host}", info)
+        elif days < 14:
+            r.warn(f"TLS certificate of {self.matrix_host}", f"expires in {days} days",
+                   "Traefik renews 30 days ahead: check lattice-server logs traefik for ACME errors")
+        else:
+            r.ok(f"TLS certificate of {self.matrix_host}", f"valid for {days} more days")
+
+        resp = self.http.get(f"{self.base_url}/_matrix/client/versions")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and data.get("versions"):
+            versions = data["versions"]
+            r.ok("/_matrix/client/versions", f"{versions[0]} … {versions[-1]}")
+        else:
+            r.fail("/_matrix/client/versions", describe(resp),
+                   "Synapse does not answer: lattice-server logs synapse")
+            return
+
+        resp = self.http.get(f"{self.base_url}/_matrix/client/v1/auth_metadata")
+        if resp.status != 200:
+            resp = self.http.get(f"{self.base_url}/_matrix/client/unstable/org.matrix.msc2965/auth_metadata")
+        meta = resp.json()
+        if resp.status == 200 and isinstance(meta, dict) and meta.get("issuer"):
+            self.issuer = meta["issuer"]
+            r.ok("OAuth 2.0 sign-in (MAS)", f"issuer {self.issuer}")
+            if meta.get("registration_endpoint"):
+                r.ok("dynamic client registration", "Lattice can register itself with MAS")
+            else:
+                r.fail("dynamic client registration", "no registration_endpoint",
+                       "Lattice's apps register as OAuth clients: MAS must offer dynamic registration")
+            if meta.get("account_management_uri"):
+                r.ok("account page", meta["account_management_uri"])
+        else:
+            r.fail("OAuth 2.0 sign-in (MAS)", describe(resp),
+                   "Synapse must delegate to Matrix Authentication Service (matrix_authentication_service:\n"
+                   "enabled); MAS log: lattice-server logs mas")
+
+        resp = self.http.get(f"{self.base_url}/_matrix/client/v3/login")
+        data = resp.json()
+        flows = [f.get("type") for f in (data or {}).get("flows", [])] if isinstance(data, dict) else []
+        delegated = any(isinstance(f, dict) and (f.get("org.matrix.msc3824.delegated_oidc_compatibility")
+                                                  or f.get("delegated_oidc_compatibility"))
+                        for f in (data or {}).get("flows", [])) if isinstance(data, dict) else False
+        if resp.status == 200 and delegated:
+            r.ok("/login (MAS compatibility layer)", ", ".join(flows))
+        elif resp.status == 200:
+            r.warn("/login (MAS compatibility layer)", f"flows {', '.join(flows)}, not served by MAS",
+                   "route /_matrix/client/*/login, /logout and /refresh to MAS (see Traefik's mas-compat router)")
+        else:
+            r.fail("/login (MAS compatibility layer)", describe(resp),
+                   "route /_matrix/client/*/login, /logout and /refresh to MAS")
+
+    # --- federation
+    def federation(self) -> None:
+        r = self.r
+        r.section("Federation")
+        if self.a.no_federation:
+            r.info("federation", "off (not checked)")
+            return
+        base = self.federation_base or f"https://{self.a.domain}:8448"
+        r.info("federation endpoint", base)
+        resp = self.http.get(f"{base}/_matrix/federation/v1/version")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict):
+            srv = data.get("server", {})
+            r.ok("/_matrix/federation/v1/version", f"{srv.get('name', '?')} {srv.get('version', '')}")
+        else:
+            r.fail("/_matrix/federation/v1/version", describe(resp),
+                   "route /_matrix/federation to Synapse at the host and port .well-known/matrix/server names")
+        resp = self.http.get(f"{base}/_matrix/key/v2/server")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and data.get("server_name") == self.a.domain:
+            r.ok("signing keys", f"server_name {data['server_name']}")
+        elif resp.status == 200 and isinstance(data, dict):
+            r.fail("signing keys", f"server_name is {data.get('server_name')}, not {self.a.domain}",
+                   "server_name in homeserver.yaml must be the domain of the user IDs")
+        else:
+            r.fail("signing keys", describe(resp), "route /_matrix/key to Synapse")
+
+    # --- MatrixRTC
+    def rtc(self) -> None:
+        r = self.r
+        r.section("Calls (MatrixRTC)")
+        resp = self.http.get(f"{self.base_url}/_matrix/client/v1/rtc/transports", token=self.a.token)
+        data = resp.json()
+        if not self.a.token:
+            if resp.status == 401:
+                r.ok("/_matrix/client/v1/rtc/transports", "present (asks for a token; --token shows the list)")
+            else:
+                r.fail("/_matrix/client/v1/rtc/transports", describe(resp),
+                       "needs Synapse 1.140 or newer with matrix_rtc.transports set")
+        elif resp.status == 200 and isinstance(data, dict):
+            transports = data.get("rtc_transports") or []
+            kinds = ", ".join(t.get("type", "?") for t in transports)
+            lk = [t for t in transports if t.get("type") == "livekit" and t.get("livekit_service_url")]
+            if lk:
+                r.ok("/_matrix/client/v1/rtc/transports", f"{kinds}; livekit_service_url {lk[0]['livekit_service_url']}")
+                self.service_url = lk[0]["livekit_service_url"].rstrip("/")
+                if lk[0].get("url"):
+                    self.sfu_url = lk[0]["url"]
+            elif transports:
+                r.fail("/_matrix/client/v1/rtc/transports", f"{kinds}, no livekit transport with livekit_service_url",
+                       "Lattice for Android needs {\"type\": \"livekit\", \"livekit_service_url\": ...} in\n"
+                       "matrix_rtc.transports (an m.livekit entry alone is not enough)")
+            else:
+                r.fail("/_matrix/client/v1/rtc/transports", "empty", "set matrix_rtc.transports in homeserver.yaml")
+        else:
+            r.fail("/_matrix/client/v1/rtc/transports", describe(resp), "Synapse too old or not configured")
+        resp = self.http.get(f"{self.base_url}/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",
+                             token=self.a.token)
+        if resp.status in (200, 401):
+            r.ok("unstable /rtc/transports (older clients)", "present")
+        else:
+            r.warn("unstable /rtc/transports (older clients)", describe(resp),
+                   "experimental_features: msc4143_enabled: true")
+
+        if not self.service_url:
+            self.service_url = f"{self.base_url}/livekit-jwt-service"
+            r.info("livekit_service_url not discovered, trying", self.service_url)
+        resp = self.http.get(f"{self.service_url}/healthz")
+        if resp.status == 200:
+            r.ok("lk-jwt-service /healthz", self.service_url)
+        else:
+            r.fail("lk-jwt-service /healthz", describe(resp),
+                   "lk-jwt-service must answer under livekit_service_url: lattice-server logs lk-jwt-service")
+        resp = self.http.post(f"{self.service_url}/sfu/get", {})
+        if resp.status in (400, 401, 403):
+            r.ok("lk-jwt-service /sfu/get (Lattice for Android)", f"answers ({describe(resp)} for an empty request)")
+        else:
+            r.fail("lk-jwt-service /sfu/get (Lattice for Android)", describe(resp),
+                   "the legacy endpoint must be reachable at livekit_service_url/sfu/get")
+
+        known = bool(self.a.sfu_url or self.sfu_url)
+        sfu = self.a.sfu_url or self.sfu_url or \
+            f"wss://{self.matrix_host}{'' if self.matrix_port == 443 else ':' + str(self.matrix_port)}/livekit-server"
+        self.sfu_url = sfu
+        # Without a token the SFU's URL is not published; Lattice Server's place is a guess then
+        bad = r.fail if known else r.warn
+        guess = "" if known else " (guessed: pass --token or --sfu-url for the real one)"
+        http_sfu = "https" + sfu[3:] if sfu.startswith("wss") else sfu
+        resp = self.http.get(http_sfu.rstrip("/") + "/")
+        if resp.status == 200:
+            self.sfu_confirmed = True
+            r.ok("LiveKit SFU", f"{sfu} answers")
+        else:
+            bad("LiveKit SFU", f"{sfu}{guess}: {describe(resp)}", "lattice-server logs livekit")
+        status, line = websocket_status(sfu, self.a.insecure, "/rtc")
+        if status == 401:
+            r.ok("LiveKit WebSocket /rtc", "upgrade path present (401 without a token, as expected)")
+        elif status == 101:
+            r.ok("LiveKit WebSocket /rtc", "upgraded")
+        else:
+            bad("LiveKit WebSocket /rtc", (line or "no answer") + guess,
+                "the reverse proxy must pass WebSocket upgrades to LiveKit (port 7880)")
+
+    def media_ports(self) -> None:
+        r, a = self.r, self.a
+        host = urllib.parse.urlparse(self.sfu_url).hostname or self.matrix_host
+        r.section(f"Media and TURN ports ({host})")
+        # Where the SFU was not found, a closed port says little: warn instead of fail
+        bad = r.fail if self.sfu_confirmed else r.warn
+        ok, info = tcp_open(host, a.rtc_tcp_port)
+        if ok:
+            r.ok(f"LiveKit ICE/TCP {a.rtc_tcp_port}/tcp", info)
+        else:
+            bad(f"LiveKit ICE/TCP {a.rtc_tcp_port}/tcp", info,
+                   f"open (and on a home router forward) {a.rtc_tcp_port}/tcp to the server")
+        ok, info = stun_udp(host, a.rtc_udp_port, tries=1)
+        if ok:
+            r.ok(f"LiveKit media {a.rtc_udp_port}/udp", f"answered ({info})")
+        else:
+            r.info(f"LiveKit media {a.rtc_udp_port}/udp",
+                   "cannot be probed from outside a call (LiveKit answers only its own sessions); "
+                   f"make sure {a.rtc_udp_port}/udp is open and forwarded")
+        ok, info = stun_udp(host, a.turn_udp_port)
+        if ok:
+            r.ok(f"TURN/UDP {a.turn_udp_port}/udp", f"STUN answer, you are {info}")
+        else:
+            bad(f"TURN/UDP {a.turn_udp_port}/udp", info,
+                   f"open (and forward) {a.turn_udp_port}/udp; LiveKit's TURN server answers there")
+        ok, info = stun_tls(host, a.turn_tls_port, a.insecure)
+        if ok:
+            r.ok(f"TURN/TLS {a.turn_tls_port}/tcp", f"TLS and STUN answer ({info})")
+        else:
+            bad(f"TURN/TLS {a.turn_tls_port}/tcp", info,
+                   f"open (and forward) {a.turn_tls_port}/tcp; Traefik terminates TLS and passes it to LiveKit")
+        if a.coturn_port:
+            ok, info = stun_udp(host, a.coturn_port)
+            if ok:
+                r.ok(f"coturn {a.coturn_port}/udp", f"STUN answer ({info})")
+            else:
+                r.fail(f"coturn {a.coturn_port}/udp", info, f"open (and forward) {a.coturn_port}/udp")
+        if a.public_ip:
+            try:
+                resolved = sorted({ai[4][0] for ai in socket.getaddrinfo(host, None, socket.AF_INET)})
+            except OSError:
+                resolved = []
+            if a.public_ip in resolved or _RESOLVE_ALL or host in _RESOLVE:
+                r.ok("media address", f"LiveKit announces {a.public_ip}")
+            else:
+                r.warn("media address", f"LiveKit announces {a.public_ip}, {host} resolves to {', '.join(resolved) or 'nothing'}",
+                       "PUBLIC_IPV4 in settings.env must be the address clients reach the server on")
+
+    def push(self) -> None:
+        r, a = self.r, self.a
+        r.section("Push (ntfy, UnifiedPush)")
+        if not a.ntfy:
+            r.info("ntfy", "not checked (no --ntfy); Lattice for Android then needs another distributor such as ntfy.sh")
+            return
+        base = a.ntfy if a.ntfy.startswith("http") else f"https://{a.ntfy}"
+        base = base.rstrip("/")
+        resp = self.http.get(f"{base}/_matrix/push/v1/notify")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and (data.get("unifiedpush") or {}).get("gateway") == "matrix":
+            r.ok("ntfy Matrix gateway", f"{base}/_matrix/push/v1/notify")
+        else:
+            r.fail("ntfy Matrix gateway", describe(resp),
+                   "ntfy needs base-url set and must be reachable at its host: lattice-server logs ntfy")
+        resp = self.http.get(f"{base}/v1/health")
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and data.get("healthy"):
+            r.ok("ntfy health", "healthy")
+        else:
+            r.warn("ntfy health", describe(resp))
+
+    # --- deep: the call path of Lattice for Android, with a real token
+    def deep(self) -> None:
+        r, a = self.r, self.a
+        if not a.token:
+            return
+        r.section("Calls, end to end (with your token)")
+        resp = self.http.get(f"{self.base_url}/_matrix/client/v3/account/whoami", token=a.token)
+        data = resp.json()
+        if resp.status != 200 or not isinstance(data, dict):
+            r.fail("token", describe(resp), "the access token is not valid on this server")
+            return
+        self.user_id = data["user_id"]
+        r.ok("signed in as", self.user_id)
+
+        resp = self.http.get(f"{self.base_url}/_matrix/client/v1/media/config", token=a.token)
+        data = resp.json()
+        if resp.status == 200 and isinstance(data, dict) and data.get("m.upload.size"):
+            r.ok("upload limit", f"{int(data['m.upload.size']) // (1024 * 1024)} MB")
+
+        resp = self.http.post(f"{self.base_url}/_matrix/client/v3/createRoom", {
+            "preset": "private_chat", "name": "lattice-doctor (temporary)", "visibility": "private",
+            "topic": "Made by the Lattice Server doctor and left again right away"}, token=a.token)
+        room = (resp.json() or {}).get("room_id") if resp.status == 200 else None
+        if not room:
+            r.fail("temporary room", describe(resp))
+            return
+        try:
+            uid = urllib.parse.quote(self.user_id, safe="")
+            resp = self.http.post(f"{self.base_url}/_matrix/client/v3/user/{uid}/openid/request_token", {}, token=a.token)
+            openid = resp.json()
+            if resp.status != 200 or not isinstance(openid, dict):
+                r.fail("OpenID token", describe(resp), "Synapse must serve /openid/request_token")
+                return
+            r.ok("OpenID token", f"for {openid.get('matrix_server_name')}")
+            resp = self.http.post(f"{self.service_url}/sfu/get", {
+                "room": room, "openid_token": openid, "device_id": "LATTICEDOCTOR"})
+            data = resp.json()
+            if resp.status == 200 and isinstance(data, dict) and data.get("jwt"):
+                r.ok("LiveKit token from /sfu/get", f"for {data.get('url')}")
+            else:
+                r.fail("LiveKit token from /sfu/get", describe(resp) + (f" {resp.body[:200]!r}" if resp.body else ""),
+                       "lk-jwt-service must verify the OpenID token with Synapse (federation openid\n"
+                       "endpoint) and create the LiveKit room: lattice-server logs lk-jwt-service")
+                return
+            status, line = websocket_status(data["url"], a.insecure, "/rtc",
+                                            urllib.parse.urlencode({"access_token": data["jwt"], "protocol": "16",
+                                                                    "auto_subscribe": "1", "sdk": "js"}))
+            if status == 101:
+                r.ok("LiveKit WebSocket with that token", "upgraded: a call can connect")
+            else:
+                r.fail("LiveKit WebSocket with that token", line or "no answer",
+                       "LiveKit refused the token: its API key and secret must match lk-jwt-service's")
+        finally:
+            rid = urllib.parse.quote(room, safe="")
+            self.http.post(f"{self.base_url}/_matrix/client/v3/rooms/{rid}/leave", {}, token=a.token)
+            self.http.post(f"{self.base_url}/_matrix/client/v3/rooms/{rid}/forget", {}, token=a.token)
+            r.info("temporary room", "left and forgotten")
+
+    def logout(self) -> None:
+        if self.a.token and self.a.logout:
+            self.http.post(f"{self.base_url}/_matrix/client/v3/logout", {}, token=self.a.token)
+
+
+def main(argv: List[str]) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("domain", help="the Matrix domain (server name), e.g. example.org")
+    p.add_argument("--homeserver", help="expected client API base URL, e.g. https://matrix.example.org")
+    p.add_argument("--ntfy", help="ntfy host or URL to check, e.g. ntfy.example.org")
+    p.add_argument("--token", default=os.environ.get("LATTICE_DOCTOR_TOKEN", ""),
+                   help="an access token (or LATTICE_DOCTOR_TOKEN): also checks the full call path")
+    p.add_argument("--logout", action="store_true", help="end the token's session afterwards")
+    p.add_argument("--sfu-url", help="the LiveKit SFU's wss:// URL, if not on the matrix host at /livekit-server")
+    p.add_argument("--rtc-tcp-port", type=int, default=7881)
+    p.add_argument("--rtc-udp-port", type=int, default=7882)
+    p.add_argument("--turn-udp-port", type=int, default=3478)
+    p.add_argument("--turn-tls-port", type=int, default=5349)
+    p.add_argument("--coturn-port", type=int, default=0, help="also check coturn on this UDP port")
+    p.add_argument("--public-ip", help="the address LiveKit announces, to compare with DNS")
+    p.add_argument("--no-federation", action="store_true", help="the server does not federate")
+    p.add_argument("--insecure", action="store_true", help="accept any TLS certificate (test setups)")
+    p.add_argument("--resolve", action="append", default=[], metavar="HOST:IP",
+                   help="use IP for HOST instead of DNS (repeatable)")
+    p.add_argument("--resolve-all", metavar="IP", help="use IP for every name (test setups)")
+    p.add_argument("--no-color", action="store_true")
+    a = p.parse_args(argv)
+
+    global _RESOLVE_ALL
+    for item in a.resolve:
+        host, _, ip = item.rpartition(":")
+        _RESOLVE[host.lower()] = ip
+    _RESOLVE_ALL = a.resolve_all
+
+    report = Report(color=sys.stdout.isatty() and not a.no_color)
+    print(f"Lattice Server doctor for {a.domain}")
+    d = Doctor(a, report)
+    d.wellknown()
+    d.client_api()
+    d.federation()
+    d.rtc()
+    d.media_ports()
+    d.push()
+    try:
+        d.deep()
+    finally:
+        d.logout()
+    c = report.counts
+    print(f"\n{c['PASS']} passed, {c['WARN']} warnings, {c['FAIL']} failed")
+    return 1 if c["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

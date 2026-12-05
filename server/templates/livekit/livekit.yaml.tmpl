@@ -1,0 +1,55 @@
+# Lattice Server: LiveKit SFU configuration, generated from server/templates/livekit/livekit.yaml.tmpl.
+# Reference: https://github.com/livekit/livekit/blob/master/config-sample.yaml
+
+port: 7880
+
+rtc:
+  # ICE over TCP, for networks that block UDP
+  tcp_port: ${LIVEKIT_TCP_PORT}
+  # All WebRTC media over one UDP port (no port range to publish through Docker)
+  udp_port: ${LIVEKIT_UDP_PORT}
+#%if LIVEKIT_NODE_IP_SET
+  # The public address clients send media to (set by the installer; empty = discover via STUN)
+  use_external_ip: false
+  node_ip: "${PUBLIC_IPV4}"
+#%else
+  use_external_ip: true
+#%endif
+
+# Only lk-jwt-service creates rooms, for members of the Matrix room
+room:
+  auto_create: false
+  # Codecs Lattice uses. VP9 and AV1 need far fewer bits for shared text and code than VP8,
+  # which matters for 1440p screen shares; H.264 for hardware encoders; RED for robust audio.
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: audio/red
+    - mime: video/vp8
+    - mime: video/h264
+    - mime: video/vp9
+    - mime: video/av1
+
+keys:
+  lk-jwt-service: "${LIVEKIT_API_SECRET}"
+
+# Participant events go to lk-jwt-service, which sends a member's delayed leave event when
+# they drop off the SFU (so nobody lingers in a voice channel)
+webhook:
+  api_key: lk-jwt-service
+  urls:
+    - http://lk-jwt-service:8080/sfu_webhook
+
+# LiveKit's own TURN server, for clients behind strict NAT and firewalls:
+# TURN/UDP on ${TURN_UDP_PORT}, TURN/TLS on ${TURN_TLS_PORT} (TLS terminated by Traefik)
+turn:
+  enabled: true
+  domain: "${MATRIX_HOST}"
+  tls_port: ${TURN_TLS_PORT}
+  udp_port: ${TURN_UDP_PORT}
+  external_tls: true
+  relay_range_start: ${TURN_RELAY_START}
+  relay_range_end: ${TURN_RELAY_END}
+  ttl_seconds: 300
+
+logging:
+  level: info

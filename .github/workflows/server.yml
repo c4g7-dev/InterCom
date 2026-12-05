@@ -1,0 +1,75 @@
+# Lattice Server: checks on every change below server/, and a weekly look for new upstream
+# releases. Report only: it never pushes or opens pull requests; the proposed pin changes
+# appear as a diff in the run's summary.
+name: Lattice Server
+
+on:
+  push:
+    paths: ["server/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", ".github/workflows/server.yml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x server/lattice-server server/lattice-playbook server/tools/bump-pins
+      - name: Python syntax
+        run: python3 -m py_compile server/doctor server/lib/render.py server/lib/versions.py
+      - name: Pins are versions that exist upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: server/tools/bump-pins --verify
+      - name: Installer dry run (every option on) and docker compose config
+        run: |
+          dir="$RUNNER_TEMP/lattice"
+          server/lattice-server --dir "$dir" install --dry-run --non-interactive \
+            --set DOMAIN=example.org --set SERVE_APEX=yes --set PUBLIC_IPV4=203.0.113.10 \
+            --set WEB_ENABLED=yes --set WEB_HOST=element.example.org --set ADMIN_UI_ENABLED=yes \
+            --set DRAUPNIR_ENABLED=yes --set COTURN_ENABLED=yes --set HTTP3_ENABLED=yes
+          docker compose --project-directory "$dir" -f "$dir/compose.yaml" config --quiet
+      - name: Installer dry run (defaults, self-signed)
+        run: |
+          dir="$RUNNER_TEMP/lattice-min"
+          server/lattice-server --dir "$dir" install --dry-run --non-interactive --self-signed \
+            --set DOMAIN=example.org --set FEDERATION_ENABLED=no --set NTFY_ENABLED=no
+          docker compose --project-directory "$dir" -f "$dir/compose.yaml" config --quiet
+
+  upstream:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newer upstream releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rc=0
+          server/tools/bump-pins --write > "$RUNNER_TEMP/pins.txt" || rc=$?
+          cat "$RUNNER_TEMP/pins.txt"
+          {
+            echo "## Lattice Server pins"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/pins.txt"
+            echo '```'
+            if ! git diff --quiet -- server/versions.env; then
+              echo
+              echo "Proposed change (apply locally with \`server/tools/bump-pins --write\`, test, commit):"
+              echo
+              echo '```diff'
+              git diff -- server/versions.env
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" = 2 ]; then echo "::warning::some upstream look-ups failed"; fi
+          if [ "$rc" = 10 ]; then echo "::notice::newer upstream releases found, see the summary"; fi

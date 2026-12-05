@@ -1,0 +1,22 @@
+# Lattice Server: Draupnir moderation bot, generated from server/templates/draupnir/production.yaml.tmpl.
+# Draupnir merges this over its defaults. Reference:
+# https://github.com/the-draupnir-project/Draupnir/blob/main/config/default.yaml
+#
+# On its first start Draupnir creates its management room and invites ${ADMIN_MXID}.
+# Everybody in that room can command the bot: keep it to your moderators.
+
+# Through Traefik: with MAS, password sign-in is served by MAS, not by Synapse
+homeserverUrl: "${MATRIX_URL}"
+rawHomeserverUrl: "${MATRIX_URL}"
+
+# Signs in once with this account (created by lattice-server) and keeps the token in dataPath
+pantalaimon:
+  use: true
+  username: "draupnir"
+  password: "${DRAUPNIR_PASSWORD}"
+
+dataPath: "/data/storage"
+initialManager: "${ADMIN_MXID}"
+autojoinOnlyIfManager: true
+recordIgnoredInvites: false
+protectAllJoinedRooms: false

@@ -1,0 +1,32 @@
+# Lattice Server: serves /.well-known/matrix/* (generated from server/templates/wellknown/default.conf.tmpl)
+server {
+    listen 8080;
+    server_tokens off;
+
+    # Clients in a browser read these across origins: they need CORS on the first answer
+    location = /.well-known/matrix/server {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin "*" always;
+        alias /srv/matrix/server;
+    }
+    location = /.well-known/matrix/client {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin "*" always;
+        alias /srv/matrix/client;
+    }
+    location = /.well-known/matrix/support {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin "*" always;
+        alias /srv/matrix/support;
+    }
+
+    # Anything else on the bare domain (only routed here when the domain points at this server)
+    location / {
+#%if WEB_ENABLED
+        return 302 ${WEB_URL}$request_uri;
+#%else
+        default_type text/plain;
+        return 200 "${DOMAIN} is a Matrix server. Sign in with Lattice or any Matrix app: homeserver ${DOMAIN}\n";
+#%endif
+    }
+}

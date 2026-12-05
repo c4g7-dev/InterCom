@@ -1,0 +1,8 @@
+# Instances and inventories never belong in git: they hold secrets
+/ansible/inventory/
+secrets.env
+settings.env
+/instance/
+/data/
+/backups/
+__pycache__/

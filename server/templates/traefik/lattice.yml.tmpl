@@ -1,0 +1,183 @@
+# Lattice Server: every route, generated from server/templates/traefik/lattice.yml.tmpl.
+# Your own routes can go into another *.yml file in this folder (it is mounted read-only from
+# config/traefik/dynamic/ and watched by Traefik).
+
+http:
+  routers:
+    # .well-known/matrix/{server,client,support}: discovery for clients and other servers
+    wellknown:
+      rule: "(${WELLKNOWN_HOSTS_RULE}) && PathPrefix(`/.well-known/matrix/`)"
+      entryPoints: [websecure]
+      service: wellknown
+      middlewares: [security-headers]
+      tls: ${ROUTER_TLS}
+#%if SERVE_APEX
+
+    # The rest of the bare domain: a short page, or the web client when there is one
+    apex:
+      rule: "Host(`${DOMAIN}`)"
+      priority: 1
+      entryPoints: [websecure]
+      service: wellknown
+      middlewares: [security-headers]
+      tls: ${ROUTER_TLS}
+#%endif
+
+    # Matrix Authentication Service: sign-in, registration, account page (/auth)
+    mas:
+      rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/auth`)"
+      entryPoints: [websecure]
+      service: mas
+      middlewares: [security-headers]
+      tls: ${ROUTER_TLS}
+
+    # MAS's compatibility layer: password login for older clients goes to MAS, not Synapse
+    mas-compat:
+      rule: "Host(`${MATRIX_HOST}`) && PathRegexp(`^/_matrix/client/[^/]+/(login|logout|refresh)`)"
+      priority: 1000
+      entryPoints: [websecure]
+      service: mas
+      middlewares: [mas-prefix]
+      tls: ${ROUTER_TLS}
+
+    # Synapse: client and federation API on 443 (no port 8448)
+    synapse:
+      rule: "Host(`${MATRIX_HOST}`) && (PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`))"
+      entryPoints: [websecure]
+      service: synapse
+      tls: ${ROUTER_TLS}
+#%if ADMIN_UI_ENABLED
+
+    # Synapse's admin API, for the admin UI (needs an admin's token, which only MAS issues)
+    synapse-admin:
+      rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/_synapse/admin`)"
+      entryPoints: [websecure]
+      service: synapse
+      tls: ${ROUTER_TLS}
+
+    ketesa:
+      rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/admin`)"
+      entryPoints: [websecure]
+      service: ketesa
+      middlewares: [admin-slash, admin-strip, security-headers]
+      tls: ${ROUTER_TLS}
+#%endif
+
+    # MatrixRTC Authorization Service (lk-jwt-service): the livekit_service_url of the transport
+    lk-jwt-service:
+      rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/livekit-jwt-service`)"
+      entryPoints: [websecure]
+      service: lk-jwt-service
+      middlewares: [lk-jwt-strip]
+      tls: ${ROUTER_TLS}
+
+    # LiveKit SFU signalling (WebSocket); media itself goes to the UDP/TCP ports directly
+    livekit:
+      rule: "Host(`${MATRIX_HOST}`) && PathPrefix(`/livekit-server`)"
+      entryPoints: [websecure]
+      service: livekit
+      middlewares: [livekit-strip]
+      tls: ${ROUTER_TLS}
+#%if NTFY_ENABLED
+
+    # ntfy: UnifiedPush distributor for Lattice for Android, and its Matrix push gateway
+    ntfy:
+      rule: "Host(`${NTFY_HOST}`)"
+      entryPoints: [websecure]
+      service: ntfy
+      tls: ${ROUTER_TLS}
+#%endif
+#%if WEB_ENABLED
+
+    element-web:
+      rule: "Host(`${WEB_HOST}`)"
+      entryPoints: [websecure]
+      service: element-web
+      tls: ${ROUTER_TLS}
+#%endif
+
+  middlewares:
+    mas-prefix:
+      addPrefix:
+        prefix: /auth
+    lk-jwt-strip:
+      stripPrefix:
+        prefixes: ["/livekit-jwt-service"]
+    livekit-strip:
+      stripPrefix:
+        prefixes: ["/livekit-server"]
+#%if ADMIN_UI_ENABLED
+    admin-slash:
+      redirectRegex:
+        regex: "^(https?://[^/]+/admin)$"
+        replacement: "${1}/"
+        permanent: true
+    admin-strip:
+      stripPrefix:
+        prefixes: ["/admin"]
+#%endif
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+#%if TLS_LETSENCRYPT
+        stsSeconds: 31536000
+#%endif
+
+  services:
+    wellknown:
+      loadBalancer:
+        servers: [{url: "http://wellknown:8080"}]
+    mas:
+      loadBalancer:
+        servers: [{url: "http://mas:8080"}]
+    synapse:
+      loadBalancer:
+        servers: [{url: "http://synapse:8008"}]
+    lk-jwt-service:
+      loadBalancer:
+        servers: [{url: "http://lk-jwt-service:8080"}]
+    livekit:
+      loadBalancer:
+        servers: [{url: "http://livekit:7880"}]
+#%if NTFY_ENABLED
+    ntfy:
+      loadBalancer:
+        servers: [{url: "http://ntfy:8080"}]
+#%endif
+#%if WEB_ENABLED
+    element-web:
+      loadBalancer:
+        servers: [{url: "http://element-web:8080"}]
+#%endif
+#%if ADMIN_UI_ENABLED
+    ketesa:
+      loadBalancer:
+        servers: [{url: "http://ketesa:8080"}]
+#%endif
+
+tcp:
+  routers:
+    # TURN over TLS (turns:) for clients behind firewalls that only let TLS out
+    livekit-turn:
+      rule: "HostSNI(`${MATRIX_HOST}`)"
+      entryPoints: [turn]
+      service: livekit-turn
+      tls: ${ROUTER_TLS}
+  services:
+    livekit-turn:
+      loadBalancer:
+        servers: [{address: "livekit:${TURN_TLS_PORT}"}]
+#%if TLS_SELFSIGNED
+
+# Test mode: one self-signed certificate for every name (lattice-server makes it)
+tls:
+  certificates:
+    - certFile: /certs/lattice.crt
+      keyFile: /certs/lattice.key
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/lattice.crt
+        keyFile: /certs/lattice.key
+#%endif

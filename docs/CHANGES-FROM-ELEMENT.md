@@ -17,7 +17,7 @@ button shown on its own) is the app itself.
 
 **Contents:** [Calls & screen share](#calls--screen-share) ·
 [Audio](#audio) · [Layouts & windows](#layouts--windows) ·
-[Channels & voice channels](#channels--voice-channels) ·
+[Channels & voice channels](#channels--voice-channels) · [Roles](#roles) ·
 [Messages, galleries & uploads](#messages-galleries--uploads) · [Look](#look) ·
 [App, updates & diagnostics](#app-updates--diagnostics) · [Android](#android)
 
@@ -110,6 +110,18 @@ sources in the share dialog above.
 | Creating | *New room*, *New video room* | In a space's "+" menu and context menu: **New text channel**, **New voice channel**, which every member of the space can join (anyone, if the space is public). Outside a space: *New voice room* | .7 |
 | User panel | — | Under the room list: your avatar, name, presence, microphone and deafen. In a call, a **Voice connected** strip with the room (a way back to the call), camera, screen share (share at once, and a chevron for its settings) and leave. A settings button with a dot appears only while an update waits | .5, .6, .9 |
 
+## Roles
+
+![The member list of a channel with the groups Admin — 1 and Moderator — 1 and then Members — 4, each name in its role's colour; the timeline with each sender's name in their role's colour; a member's info with the chips Moderator and Regulars and a Roles section with a checkbox per role; and the space's settings → Roles: Admin, Moderator, Regulars, Night owls and Bots in rank order, each with its dot, Display separately and its number of members](images/roles.png)
+
+| Change | Element | Lattice | Since |
+| --- | --- | --- | --- |
+| Roles | Power levels: a number per member, shown as Admin, Moderator or a custom level | **Roles** on top of them, as on Discord: a name, a colour, a rank and *Display separately*. A space's roles apply to it and its rooms; a room outside any space can have its own. They only look: permissions stay the power levels. Two state events, `io.lattice.roles` and `io.lattice.member_roles` (one per member, state key `_@user:server`); other clients ignore them | .20, A.20 |
+| A name's colour | Derived from the user ID | The colour of the member's **highest role that has one**, in the timeline, the member list and their info; made lighter (dark theme) or darker (light theme) where it would be below 3:1 against the background. Without a coloured role, Element's colour | .20, A.20 |
+| The member list | Joined, then invited | Each role shown separately is a **group of its own** in rank order, *Admin — 2*; a member is listed once, under their highest such role. The others follow as before | .20, A.20 |
+| A member's info | Their power level | Their roles as **chips** under their name, in rank order, each with its colour's dot | .20, A.20 |
+| Making and giving roles | — | Desktop: **Space settings → Roles** (Room settings for a room outside any space) to create, colour (12 swatches readable on both themes, your own `#rrggbb` or none), order by dragging or with the arrow keys, edit and delete roles, and to see and change who has one; a **Roles** section with checkboxes in a member's info and in their right-click menu in the member list. Only for those the power levels let send the events. Android shows roles and does not make them | .20 |
+
 ## Messages, galleries & uploads
 
 | Pictures sent together: one gallery | The lightbox steps through it |
@@ -166,7 +178,7 @@ Why it looks like this: [DESIGN.md](DESIGN.md).
 
 | The update button in the rail, with what is new | After an update: what's new |
 | --- | --- |
-| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.18" with the release notes of .18 and .17 and Got it](images/whats-new.png) |
+| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The What's new dialog after updating to 1.12.36-intercom.20: the release's picture across its top, What's new with the version and the day it was published, New with three items about roles and Improved with one about What's new, each a title in bold with a sentence under it, a row Also in 1.12.36-intercom.19, and at its foot Full release notes and Got it](images/whats-new.png) |
 
 | Settings → Lattice | The update card over the user panel |
 | --- | --- |
@@ -183,6 +195,7 @@ Why it looks like this: [DESIGN.md](DESIGN.md).
 | Notice of an update | A toast | **One card over the user panel**, on the panel's surface: the mark, a title that is never cut off (*Update ready*) with the release under it, two lines of what is new with **What's new ›**, *Later* and *Update* across the card (one above the other where it is too narrow), and the download's progress in the same card. No toast as well (.5 to .14 had both a toast and a bar). Narrowest, it is the mark and the button | .15, .17 |
 | Toasts and a call | A toast is drawn under a widget where they meet | Toasts are over calls and widgets; dialogs and menus are over both, whichever was opened first, the call's own too: while a dialog or menu of the call (the share dialog, its settings) has the window, the toasts are under it, and over the call again once it closes | .15, .18 |
 | Release notes | A link in the toast | **What's new** in the update button's card and in Settings → Lattice (every release that was skipped, newest first), and once in a dialog after an update. Shown as text: no HTML, no pictures loaded, links open in the browser. *Show what's new after updates* turns the dialog off | .13 |
+| What's new | — | **Like a changelog**: the release's picture across the top (built into the app, nothing loaded), *What's new* with the version and the day, the release's highlights under **New**, **Improved** and **Fixed** in their colours, a title in bold and one sentence each; releases that were skipped as rows that open; **Full release notes ›** to GitHub and **Got it**. Notes without highlights show the lead and first sentence of each change under *What changed* | .20 |
 | Hardware video on Linux | Chromium's defaults | VA-API decoding, and encoding where the driver has it (Intel, AMD; not NVIDIA). `--no-hw-video` leaves it to Chromium | .1 |
 | Diagnostics log | Logs for bug reports | A JSON-lines log per run in `<profile>/logs/` (200 MB at most), *Open diagnostics folder* in the Help menu and the tray, and `tools/diag-summary.py`, which turns logs into a verdict per feature. Nothing is uploaded | .1 |
 | Command line | `--profile`, `--hidden`, `--no-update` | Also the call shortcuts above, `--no-hw-video`, `--hw-video-zero-copy`, `--enable-quic`, `--no-global-shortcuts`, `--global-shortcuts-portal`; `--no-update` stops Lattice's updater too | .1 – .6 |
@@ -196,11 +209,15 @@ Why it looks like this: [DESIGN.md](DESIGN.md).
 
 | What is new, in the update dialog | After an update | When Android does not install it |
 | --- | --- | --- |
-| ![The dialog "Lattice 26.11.1-intercom.14 is available" with the notes of two releases](images/android-update-dialog.png) | ![The dialog "What's new in Lattice 26.11.1-intercom.14"](images/android-whats-new.png) | ![The dialog "Lattice update failed" with the hint about Samsung Auto Blocker and "Open security settings"](images/android-auto-blocker.png) |
+| ![The dialog "Lattice 26.11.1-intercom.14 is available" with the notes of two releases](images/android-update-dialog.png) | ![What's new after updating to 26.11.1-intercom.20: a picture across the top, What's new with the version and the day, New with two items about roles, Improved and Fixed with one each, a row Also in 26.11.1-intercom.19, Full release notes and Got it](images/android-whats-new.png) | ![The dialog "Lattice update failed" with the hint about Samsung Auto Blocker and "Open security settings"](images/android-auto-blocker.png) |
 
 | Pictures sent together | The message field |
 | --- | --- |
 | ![Three pictures as one grid in a message bubble](images/android-gallery.png) | ![The message field with one line and with several: the buttons on the line of the text](images/android-composer.png) |
+
+| Names in their roles' colours | Roles as groups in the member list | A member's roles on their profile |
+| --- | --- | --- |
+| ![A conversation: Ada's name in red, Bruno's in green, Dmitri's in blue, Elif's in a colour made lighter to read on the dark theme, and Fiona, who has no role, in Element's colour for the user ID](images/android-roles-timeline.png) | ![The People screen: 1 Invited, then Admin — 1 with Ada in red, Moderator — 2 with Bruno and Chiara in green, then 3 People](images/android-roles-member-list.png) | ![Bruno's profile: the name in green, and under the user ID the chips Moderator, Regulars, Night owls and Event team, each with its colour's dot](images/android-roles-profile.png) |
 
 The pictures are drawn from the app's own previews, with made-up people and text.
 
@@ -218,6 +235,8 @@ The pictures are drawn from the app's own previews, with made-up people and text
 | Finding an update | — | Within minutes: the releases feed with its ETag when the app is opened, the network returns and every half hour; the GitHub API only when the feed changed | A.14 |
 | Knowing of an update | — | A **red dot** on the avatar that leads to the settings, and **Update available** at their top | A.14 |
 | What's new | — | The notes of the release and of those it skips, in the update dialog and once after an update; text and lists only, nothing loaded | A.14 |
+| What's new, redesigned | — | As on the desktop: the release's picture built into the app, the highlights under **New**, **Improved** and **Fixed**, skipped releases as rows that open, **Full release notes ›** and **Got it** | A.20 |
+| Roles | — | The desktop's roles, shown: names in their role's colour in the timeline, the member list and a profile; roles shown separately as groups in the member list; a member's roles as chips on their profile. Made and given on the desktop | A.20 |
 | An update that does not install | — | Says what to do: **Samsung Auto Blocker** (with a button to the security settings), storage, an unsupported phone, another build | A.14 |
 | Look | Compound: Element's greys and green | **Lattice's palette**: near-black neutral surfaces, hairlines, one accent (`#6875f5`), a light variant; green only for success and speaking | A.14 |
 | Pictures sent together | One bubble per picture; `m.gallery` messages as a grid | **One gallery** for consecutive pictures of one sender (within two minutes, or one batch), a tap pages through them; compatible with the desktop | A.14 |

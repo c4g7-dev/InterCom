@@ -4,6 +4,169 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## 1.12.36-intercom.20
+
+![Top left, the member list of dev-talk: "Admin — 1" with Ada in red, "Moderator — 1" with Dee Marlow in green, then "Members — 4": Ben in a purple made lighter to read, Cy and Finn in blue, and Eli, who has no role, in the list's own colour. In the middle, the timeline of dev-talk with each sender's name in their role's colour. Top right, Dee Marlow's profile: the name in green, the chips Moderator and Regulars under it, and a Roles section with a checkbox per role, Moderator and Regulars ticked. Below, Harbour's settings → Roles: Admin, Moderator, Regulars, Night owls and Bots in rank order, each with its dot, Display separately (ticked for Admin and Moderator), its number of members, and buttons to edit and delete it, under Create role](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.36-intercom.20/docs/images/roles.png)
+
+<sub>The real member list, timeline, info panel and settings with made-up people on example.org.</sub>
+
+### Highlights
+
+- New · **Roles with colours.** A member's name takes the colour of their highest role, in the chat, the member list and their info.
+- New · **Roles as groups in the member list.** Roles shown separately list their members under a heading like "Admin — 2".
+- New · **Roles in the space's settings.** Create, colour and order roles, and give them from a member's info or right-click menu.
+- Improved · **What's new, redesigned.** A picture, the highlights under New, Improved and Fixed, and the full notes one click away.
+
+### Details
+
+- **Roles with colours**, like Discord's: a name, a colour, a rank, and whether the role is
+  displayed separately in the member list. A role only gives a colour and a place in the list; it
+  grants nothing, and permissions stay the power levels under Roles & Permissions. A space's roles
+  apply to the space and its rooms; a room that belongs to no space can have its own. The roles
+  live in the space's state, `io.lattice.roles`, and who has which in
+  `io.lattice.member_roles` (one event per member, state key `_@user:server`), so the Android app
+  (26.11.1-intercom.20) shows the same.
+  - **A member's colour** is that of their highest role that has one, in the sender names of the
+    timeline, in the member list and in their info panel. Members without a coloured role keep
+    Element's colour. A colour that would be hard to read on the theme (below 3:1 against its
+    background) is drawn lighter on the dark themes and darker on the light ones, in steps of 2 %
+    lightness, until it is readable; what is stored is never changed.
+  - **The member list** shows each role displayed separately as a group of its own, in rank
+    order, under **Admin — 2**; a member is listed once, under their highest such role, and
+    groups nobody is in are left out. The other members follow under **Members — 12**, the
+    invited after them as before.
+  - **A member's info** shows their roles as chips under their name, in rank order.
+  - **Space settings → Roles** (and Room settings → Roles for a room that belongs to no space),
+    for those the power levels let send `io.lattice.roles`: the roles in rank order, to drag or
+    to move with the arrow keys on their handle; **Create role** with a name, a colour from 12
+    swatches readable on both themes, a colour of your own (`#rrggbb`) or none, and **Display
+    separately**; editing, and deleting after a confirmation (who had the role keeps the
+    assignment, which is then ignored). A role's page lists its members, with a button to take
+    the role away, and **Add members** searches the space's joined members.
+  - **Giving roles**: for those the power levels let send `io.lattice.member_roles`, a member's
+    info has a **Roles** section with a checkbox per role, and right-clicking a member in the
+    member list opens a menu with the same checkboxes.
+  - Without roles nothing changes: no event, no group, no chip, no tab content, and the names keep
+    their colours. Which roles apply is worked out once per room and kept until one of the two
+    events, the room's parents or the spaces you are in change, so a long timeline costs one
+    lookup per name.
+- **What's new looks like a changelog.** After an update the dialog opens with the release's
+  picture across its top, **What's new** with the version and the day it was published
+  (*1.12.36-intercom.20 · 5 December 2026*), and the release's highlights under **New**,
+  **Improved** and **Fixed**, each heading in its own colour (the accent, a calm green, a warm
+  amber) and each item a short title in bold with one sentence under it; sections with nothing in
+  them are left out. The picture is the first one of the release's notes, built into the app from
+  `docs/images` when the desktop app is built, so nothing is loaded from the network; a build
+  without it, and an update that is only offered, show a band with Lattice's mark instead.
+  Releases the update skipped are rows under it, **Also in 1.12.36-intercom.19 ›**, that open to
+  their own items. At its foot, **Full release notes ›** opens the newest release on GitHub and
+  **Got it** closes it, as do Escape and the close button over the picture; it scrolls within its
+  frame and never grows past 80 % of the window. The notes say what to show in a
+  `### Highlights` list of lines like `- New · **Roles with colours.** Names take the colour of a
+  member's highest role.`; everything from `### Details` on is left to the full notes. Notes
+  without highlights, every release up to .19, show the bold lead and first sentence of each
+  bullet under **What changed**. The update card's line is the first highlight. The day comes
+  from GitHub with the releases, so the first What's new after updating from .19 can be without
+  it.
+
+Checked: the web app's tests in the folders Lattice touches (3,037 of 3,038; the one that fails,
+the Voice & Video tab of the user settings, fails the same way on 1.12.36-intercom.19), among them
+198 new ones for roles: the reading of both events with every invalid case (ids, names, colours,
+`hoist`, more than 50 roles, a second entry of an id, unknown fields), which roles apply (the
+room's own, the canonical parent, the first parent by room ID in plain order, a parent not
+joined, not a space or without `via`, none), the colours and their adjustment for each theme, the
+grouping, what is written (the exact content, unknown fields and role ids kept, `{"roles": []}`
+for the last role, the state key with its underscore), the store's caching and what it follows;
+and 20 new ones for What's new: which picture is shown (the release the app was built for and the
+file its notes name, nothing else), the day in English, American English, German and a language
+the browser does not know, the rows of skipped releases, Escape, Got it and Close. The components'
+tests (143 files), among them 31 new ones for the Roles tab, the checkboxes, the menu, the chips
+and a name in a role's colour on each theme, and 23 new ones for reading highlights (each
+category, lines not in the form, a wrapped line, `### Details` and everything after it never
+shown, the fallback cut to its first sentence). The desktop's (614), among them the build's step
+that picks the picture, on made-up changelogs and on the real ones of .19, .18 and .13. The
+typechecks of the web app, the components and the desktop, oxlint, oxfmt and the strings through
+pnpm i18n. The picture above is the real member list, timeline, profile and settings, and
+What's new in the docs is the real dialog, drawn in Chromium against a made-up homeserver. Not checked: nothing was sent to a real server
+(the writes were checked against a stand-in client), dragging was checked with synthetic events,
+not a mouse, and the app was not started, so What's new was not seen after a real update.
+
+## Android 26.11.1-intercom.20
+
+| Names in their roles' colours | Hoisted roles in the member list | A member's roles on their profile |
+| --- | --- | --- |
+| ![A conversation under Today: Ada's name in red (Admin), Bruno's in green (Moderator, above his Regulars), Dmitri's in blue (Regulars), Elif's in a navy made lighter to read on the dark theme (Night owls), and Fiona's, who has no role, in Element's orange for the user ID](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.20/docs/images/android-roles-timeline.png) | ![The People screen: 1 Invited, Hana in blue; Admin — 1, Ada in red; Moderator — 2, Bruno and Chiara in green; then 3 People, Dmitri in blue first](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.20/docs/images/android-roles-member-list.png) | ![Bruno's profile: the name in green, under his user id the chips Moderator (green dot), Regulars (blue), Night owls (navy made lighter) and Event team (grey dot, no colour), then Verified](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.20/docs/images/android-roles-profile.png) |
+
+<sub>Drawn from the app's own previews, with made-up people of example.org in a made-up space with five roles.</sub>
+
+### Highlights
+
+- New · **Roles with colours.** Names take the colour of a member's highest role, as on the desktop.
+- New · **Roles in the member list.** Roles shown separately get a group of their own, like "Admin — 2".
+- New · **Roles on profiles.** A member's roles appear as chips under their name.
+- Improved · **What's new, redesigned.** A picture, the highlights under New, Improved and Fixed, and the full notes one tap away.
+
+### Details
+
+`android-v26.11.1-intercom.20`, based on Element X Android 26.11.1. Call library 0.1.2-intercom.10, RTC core
+0.5.0-intercom.5, as in 26.11.1-intercom.19.
+
+- **Roles with colours**, as on the desktop, shown only: roles are made and given on the desktop. A space's
+  `io.lattice.roles` lists its roles in rank order, each with a name, an optional colour and *Display separately*
+  (hoist), and `io.lattice.member_roles` gives each member theirs. They are read exactly as the desktop reads them:
+  only the first 50 entries, an entry with a bad id, name, colour or hoist dropped, the first of two with one id
+  kept, unknown role ids in a member's list ignored. The roles of a room are the room's own, else those of its
+  canonical parent space, else those of the first joined parent space by room ID that has roles. A parent space
+  counts only when you have joined it and the link (the room's `m.space.parent` or the space's `m.space.child`)
+  names at least one server in its `via`.
+- **A member's name in the colour of their highest coloured role** in the timeline, the member list and their
+  profile. A colour that does not reach 3:1 against the theme's background is made lighter (dark theme) or darker
+  (light theme) in small steps of lightness until it does; the colour in the event is never changed. A member
+  without a coloured role keeps Element's colour (from the user ID in the timeline, the text's colour in the list).
+- **Hoisted roles are groups of their own in the member list**, in rank order, each headed *Admin — 2*. A member
+  appears once, under their highest hoisted role; everyone else stays under *Invited* and *People* as before, a
+  search narrows the groups too, and a group nobody is in is not shown.
+- **A member's roles as chips on their profile**, in rank order, each with a dot in the role's colour (grey for a
+  role without one), under the user ID.
+- **How the app gets them.** The sync of Element X cannot be asked for other state events than its own, so the
+  roles are read from your homeserver with the session's token: the room's `io.lattice.roles`, then, for a room
+  without its own, the same for its parent spaces in the order above, and then the state of the room that has the
+  roles, once for all the rooms of that space. They are read when a room, its member list or a member's profile is
+  opened, every two minutes while it is open, and at once when the sync brings a change of them to the phone; they
+  are kept in memory, per space, for the rest of the session. The room list reads nothing and the timeline does not
+  wait for them. In a room whose spaces have no roles nothing changes.
+- **What's new looks like a changelog**, as on the desktop. After an update the dialog opens with the
+  release's picture across its top, built into the app from `docs/images` when the app is built (nothing is
+  loaded), **What's new** with the version and the day it was published, and the release's highlights under
+  **New**, **Improved** and **Fixed**, each heading in its colour and each item a short title with one sentence
+  under it. Releases the update skipped are rows, **Also in 26.11.1-intercom.19 ›**, that open to their own
+  highlights; **Full release notes ›** opens the release on GitHub, and **Got it**, the close button, Back or a
+  tap outside close it. It scrolls inside a card of at most 480 dp, and TalkBack reads its headings as headings
+  and the picture by its description. Notes without highlights, every release up to .19, show the lead and first
+  sentence of each change under **What changed**. The update offer shows the first three highlights of the
+  release it offers and **What's new ›**, which opens the same dialog over it, with Lattice's mark instead of a
+  picture, as that release is not installed yet; closing it goes back to the offer.
+- **Not tested on a phone.** The timeline, the member list and a profile were drawn in the test environment's
+  renderer (Paparazzi) from the app's own previews, in the dark and light themes, and the pictures were looked at.
+  The reading of the events is tested against the spec's example and every invalid case it names, the choice of
+  the space against made-up parents (the room's own roles, the canonical parent before a parent earlier by room ID,
+  a canonical parent not joined skipped, a link without a via), the colours against the 3:1 rule on both themes for
+  a grid of colours, the groups and chips through the screens' presenters, the reading from the homeserver against
+  a stand-in server (a refused token renewed once, a room without the event, an answer that is not JSON), what was
+  known kept when a request fails, and the timing against a test clock: 65 new tests. Nothing was tried against a
+  real server or with roles made on the desktop. The chat screen's unit tests (714) pass as before.
+  What's new is tested in the update feature's 147 tests: the reading of highlights against the desktop's
+  cases (16; wrapped lines, the fallback and its cut at 200 characters, `### Details` never shown), the day (4),
+  which picture is shown (3), the dialog's content (3), which releases are shown (15) and the presenter (13, 4 of
+  them new); the build's step against a made-up changelog (the picture of the right section, not one in a code
+  block, and nothing, with the build going on, without a changelog); and the dialog was drawn in Paparazzi in four
+  states, dark and light, and looked at. It was not seen in a real window on a phone or after a real update.
+  Code checks: ktlint, detekt, Konsist (50); the debug app compiles.
+- Known limitations: roles cannot be made or given on Android in this release. The first time a room is opened
+  after the app starts, names show in Element's colours until the roles have been read. The colour does not reach
+  the room list, mentions or the voice channels' rows. The requests go out with Android's own HTTP client,
+  as the room creation of earlier releases does, so they do not follow the app's proxy setting.
+
 ## 1.12.36-intercom.19
 
 ![Left, the call's share dialog: Text / sharp chosen, resolution 1440p, under Advanced a custom bitrate of 12 Mbps, and at its foot "Text / sharp · 1440p · 30 fps · No audio" with "Limited by the server to 5 Mbps" under it. Right, the connection card over the user panel: Good, ping 30 ms with its graph, packet loss, jitter, server sfu.example.org, UDP, end-to-end encryption, the microphone, the screen share at 2560×1440 · 30 fps · 4.9 Mbps, then "Screen share limited by the server to 5.0 Mbps" and "Camera limited by the server to 5.0 Mbps"; under it Voice connected in Lounge with the camera on and Stop sharing, and Ada, online](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.36-intercom.19/docs/images/server-budget.png)

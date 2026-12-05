@@ -15,7 +15,7 @@ it comes from, which catches a broken download but is no proof of who made it.
 
 | The update button in the rail | After an update |
 | --- | --- |
-| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The dialog "What's new in Lattice 1.12.35-intercom.18", with the notes of 1.12.35-intercom.17 under them](images/whats-new.png) |
+| ![A download arrow with a red dot above the settings, and its card: Lattice 1.12.35-intercom.18, Ready to install, what is new in it, Click to restart and update](images/update-rail.png) | ![The What's new dialog after updating to 1.12.36-intercom.20: the release's picture across its top, What's new with the version and the day it was published, the highlights under New and Improved, a row Also in 1.12.36-intercom.19, Full release notes and Got it](images/whats-new.png) |
 
 | Settings → Lattice | The update card over the user panel |
 | --- | --- |
@@ -84,11 +84,33 @@ while a file is uploading or a call is running: the upload stops and the call en
 
 **What's new.** The update button's card and Settings → Lattice show the notes of the release
 that is offered, and of every release between it and the one that runs, newest first. After an
-update Lattice shows "What's new in Lattice" with the version once, with every release the update
-brought; any way of closing it counts as seen. A first install shows nothing. The notes are the
-text of the GitHub release (the section of the [changelog](../CHANGELOG.md)), kept in the profile
-with the last check, so they are shown without a connection. They are drawn as text and lists:
-HTML in them is not interpreted, pictures are not loaded, and links open in the browser.
+update Lattice shows **What's new** once; any way of closing it counts as seen, and a first
+install shows nothing. The notes are the text of the GitHub release (the section of the
+[changelog](../CHANGELOG.md)), kept in the profile with the last check, so they are shown without
+a connection. They are drawn as text and lists: HTML in them is not interpreted, pictures are not
+loaded from anywhere, and links open in the browser.
+
+From 1.12.36-intercom.20 on, What's new looks like a changelog. At its top is the picture of the
+release that was installed, which the build takes from `docs/images` and puts into the app (a
+release or a build without one shows a band with Lattice's mark), then the version and the day
+it was published, and the release's **highlights** under *New*, *Improved* and *Fixed*: a short
+title and one sentence each. Releases the update skipped are rows under it, *Also in … ›*, that
+open to their own highlights, and **Full release notes ›** opens the newest on GitHub. The
+highlights are a list at the start of the release's section of the changelog, before its
+details, in this form:
+
+```markdown
+### Highlights
+
+- New · **Roles with colours.** A member's name takes the colour of their highest role.
+- Improved · **What's new, redesigned.** A picture, and the highlights under three headings.
+- Fixed · **The tray at login.** Lattice no longer opens its window after an update.
+
+### Details
+```
+
+A release without that list, every one up to .19, shows the bold lead and first sentence of each
+of its changes under *What changed*.
 
 **Settings → Lattice** has the version, *Check for updates automatically*, *Update
 automatically on launch* and *Check for updates every few minutes* (both need the first), *Show
@@ -218,10 +240,13 @@ settings, has a red dot, and the settings begin with **Update available**.
 
 **What's new.** The dialog and *Lattice updates* show the notes of the release that is
 offered and of every release between it and the one that runs, newest first. After an update
-Lattice shows "What's new in Lattice" with the version once, when it first opens as the new
-version; any way of closing it counts as seen, and a first install shows nothing. The notes are
-the text of the GitHub releases, drawn as text and lists: HTML in them is not interpreted,
-pictures are not loaded, and a link is its text.
+Lattice shows **What's new** once, when it first opens as the new version; any way of closing
+it counts as seen, and a first install shows nothing. The notes are the text of the GitHub
+releases, drawn as text and lists: HTML in them is not interpreted, pictures are not loaded from
+anywhere, and a link is its text. From 26.11.1-intercom.20 on, What's new after an update looks
+as on the desktop: the installed release's picture, built into the app, its highlights under
+*New*, *Improved* and *Fixed*, skipped releases as rows that open, **Full release notes ›** and
+**Got it**.
 
 With *Install updates automatically* off, a card says "Lattice <version> is ready", with the
 first points of what is new and *More* for the rest, *Update* and *Later* (24 hours for that

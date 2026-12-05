@@ -129,6 +129,22 @@ stand-in, as there is no media server behind it. More, with every change:
 </details>
 
 <details>
+<summary><b>Roles</b></summary>
+
+- Roles with colours, as on Discord: a name, a colour and a rank, made in the space's settings
+  and given from a member's info or by right-clicking them in the member list
+- A member's name takes the colour of their highest role, in the chat, the member list and their
+  info, made lighter or darker where it would be hard to read
+- Roles shown separately are groups of their own in the member list (*Admin — 2*), and a
+  member's roles are chips under their name
+- Roles only look: permissions stay Matrix's power levels. They are two state events of the
+  space, so the Android app shows the same, and Element simply ignores them
+
+<p><img src="docs/images/roles.png" width="760" alt="The member list with the groups Admin and Moderator, the timeline with each name in its role's colour, a member's info with the chips Moderator and Regulars and a checkbox per role, and the space's settings → Roles with five roles in rank order"></p>
+
+</details>
+
+<details>
 <summary><b>Messages</b></summary>
 
 - Attachments wait above the composer: paste, drop or add pictures and files, keep typing,
@@ -148,6 +164,8 @@ stand-in, as there is no media server behind it. More, with every change:
   button in the rail; a new release shows up within minutes, with what is new in it
 - One quiet card over the user panel says that an update is ready, with **What's new ›**,
   *Later* and *Update*, readable at every width of the room list
+- After an update, **What's new** shows the release's picture and its highlights under *New*,
+  *Improved* and *Fixed*, with the full notes one click away
 - A near-black theme in layers and a light one; own profile, installs next to Element
 
 <p><img src="docs/images/update-card.png" width="760" alt="The update card at four widths: ready with Later and Update, downloading with its bar, narrower, and the mark with Update alone"></p>
@@ -168,7 +186,10 @@ stand-in, as there is no media server behind it. More, with every change:
   small call bar
 - Voice channels (Labs): who is in each under its row, one tap to join without ringing anybody,
   new text and voice channels in a space
-- Updates itself and finds a release within minutes, with what is new in it; no Firebase
+- The desktop's roles: names in their role's colour, roles shown separately as groups in the
+  member list, a member's roles on their profile
+- Updates itself and finds a release within minutes; after an update, What's new with the
+  release's picture and highlights; no Firebase
 
 </details>
 
@@ -181,6 +202,7 @@ stand-in, as there is no media server behind it. More, with every change:
 | <img src="docs/images/brand/icons/volume.svg" width="20" alt=""> | **Volume** | 0–100 % in a menu, forgotten | 0–200 % on the tile, +12 dB through a limiter, remembered |
 | <img src="docs/images/brand/icons/grid.svg" width="20" alt=""> | **Layouts and windows** | Grid and spotlight | Equal grid, click to focus, fullscreen and pop-out per tile, the call above the chat |
 | <img src="docs/images/brand/icons/voice.svg" width="20" alt=""> | **Voice** | Video rooms with a lobby; mute per call; the browser's noise suppression, on or off | Voice channels: one click, no ringing, who is in them; mute and deafen for the whole app, with shortcuts; voice activity or push to talk; RNNoise as *Strong* noise suppression |
+| <img src="docs/images/brand/icons/roles.svg" width="20" alt=""> | **Roles** | Power levels: Admin, Moderator, a number | Roles with a name, colour and rank on top of them: coloured names, groups in the member list, chips on a profile; on the desktop and Android |
 | <img src="docs/images/brand/icons/picture.svg" width="20" alt=""> | **Pictures and files** | A dialog per upload, one tile per picture | Attachments above the composer while you type; galleries with a lightbox; faster uploads |
 | <img src="docs/images/brand/icons/look.svg" width="20" alt=""> | **Look** | Element's themes | Near-black layers, one accent, no shadows, a Discord-like arrangement |
 | <img src="docs/images/brand/icons/desktop.svg" width="20" alt=""> | **Desktop app** | Squirrel updates on Windows and macOS | Self-updater on Linux and Windows that finds a release within minutes and shows what is new, call diagnostics, VA-API video on Linux |
@@ -344,6 +366,9 @@ Lattice is an independent community fork, published as is.
   first person to join from another client still sends Matrix's call notification.
 - Attachments sent together carry Lattice's own marker (`io.intercom.gallery`); other clients
   show them as the separate messages they are.
+- Roles are Lattice's own state events (`io.lattice.roles`, `io.lattice.member_roles`): other
+  clients show no colours, groups or chips. Roles grant nothing (permissions stay the power
+  levels), and on Android they are shown but not made or given.
 - On Samsung Galaxy phones, **Auto Blocker** blocks installing the APK and the app's own
   updates until it is switched off (Settings → Security and privacy → Auto Blocker). See
   [docs/ANDROID.md](docs/ANDROID.md#if-the-apk-does-not-install).

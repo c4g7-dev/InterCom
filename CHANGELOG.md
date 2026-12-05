@@ -35,6 +35,29 @@ numbers keep that name; the entries below say what the app was called when they 
   Mbit/s for the server's uplink of which 80 % is shared between the viewers of an automatic
   share, as in .18.
 
+- **Lattice Server**, your own server for Lattice on one Linux machine
+  ([server/README.md](https://github.com/c4g7-dev/InterCom/blob/v1.12.36-intercom.19/server/README.md)):
+  `server/lattice-server install` asks for the domain, the admin, how people sign up (invite
+  codes, open or closed), federation and the extras, makes every secret on the machine, prints
+  the DNS records and ports, and brings up Synapse, Matrix Authentication Service, LiveKit with
+  its token service, Traefik with TLS and HTTP/3, and as chosen ntfy for push, Element Web, an
+  admin interface, a moderation bot and TURN. It publishes the call budget above and the call
+  transport the Android app's native calls need. Only the official upstream images are used,
+  pinned in `versions.env`: `check-updates` says what is new, `update` takes a dump of the
+  databases, moves the pins, restarts and runs the doctor, `rollback` goes back;
+  `timer enable` checks weekly, and with `--auto-patch` installs fix releases on its own and rolls
+  back by itself when the doctor finds something that worked before broken. `server/doctor
+  example.org` checks any server from outside the way Lattice needs it (well-known, client and
+  federation APIs, sign-in, the call transport and its token, TURN, push), and `--deep` with an
+  access token gets a call token and opens the SFU's WebSocket. Accounts and invite codes go
+  through the authentication service's admin API, so no password is ever on a command line. For
+  [matrix-docker-ansible-deploy](https://github.com/spantaleev/matrix-docker-ansible-deploy),
+  `server/lattice-playbook` writes Lattice's settings into its inventory instead (the playbook is
+  a submodule pointing at upstream). Tried on this machine with every option on, on a made-up
+  domain: the doctor 25 of 25 (30 of 30 with `--deep`), sign-up with an invite code, backup,
+  update, rollback, restore, and an automatic update rolled back on purpose; not tried: Let's
+  Encrypt, the weekly timer, a call with real media, federation and the playbook route.
+
 Checked: the call's unit tests (1,676; 1,614 before the merge), among them the budget's arithmetic
 and its URL parameter with bad values (words, signs, exponents, zero, absurd numbers), the camera
 held to the budget in a call of three and never raised, and the share dialog's line; the web app's
@@ -48,7 +71,57 @@ for the picture. Not checked: no call was made (no LiveKit here), so the budget 
 holding back a real share or camera, and what the SFU sends was not measured; the app was not
 started. A call made through Element's React component (Labs, *Render Element Call as a React
 component instead of a widget*) uses Element's published component 0.28.2 and does not get the
-budget. Android does not read the budget yet.
+budget. The Android app reads it too, in its native call (26.11.1-intercom.19).
+
+## Android 26.11.1-intercom.19
+
+| The server's budget on the connection's card | Who is in a space's voice channels |
+| --- | --- |
+| ![The call's connection card: Good with three green bars, ping 30 ms with a graph of the last minute, packet loss, jitter, server, encryption, the video codec, the camera at 1280×720 · 30 fps · 2.4 Mbps and the screen share at 1920×1080 · 30 fps · 2.4 Mbps, then "Screen share limited by the server to 2.5 Mbps" and "Camera limited by the server to 2.5 Mbps"](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.19/docs/images/android-server-budget.png) | ![A space's screen under Voice channels: Lounge, with a green speaker, and under its name Ada speaking in a green ring, Bob sharing his screen (LIVE) and muted, Charlie muted and deafened; then Music, not joined, with Join](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.19/docs/images/android-space-voice-channels.png) |
+
+<sub>Drawn from the app's own previews, with made-up people and figures: a call of nine on a server with 20 Mbit/s for calls.</sub>
+
+`android-v26.11.1-intercom.19`, based on Element X Android 26.11.1. Call library 0.1.2-intercom.10, RTC core
+0.5.0-intercom.5, as in 26.11.1-intercom.18.
+
+- **The server's budget for calls**, as on the desktop. Lattice Server publishes in its
+  `.well-known/matrix/client` how much it can send to calls:
+  `"io.lattice.media": { "server_egress_budget_mbps": 20 }`. The native call reads it once per
+  call, with the session's client, from the host of your server name, and holds the screen share
+  and the camera's full layer each to the budget divided by the people watching (everybody in
+  the call but you): with 20 Mbit/s and nine in the call, eight watch, so 2.5 Mbit/s. It never
+  goes below 1.5 Mbit/s for 1080p (0.67 for 720p, 2.67 for 1440p), and never above what would be
+  sent without it: it only ever lowers. The frame rate is left as it is. The connection card says
+  **Screen share limited by the server to 2.5 Mbps** and **Camera limited by the server to 2.5
+  Mbps** under its figures while it does. A server that publishes no budget, or something that
+  is not a JSON number from 0.001 to 100 000 (a string, zero, a negative or absurd number), or a
+  well-known that cannot be fetched, changes nothing.
+- **A space's screen lists who is in each voice channel** (Labs → *Voice channels*), under the
+  channel's name, as the room list does and from the same source, so with the same names and, in
+  a native call, the same green ring, crossed microphone, **LIVE** and crossed headphones. The
+  speaker of the channel you are in is green.
+- **Not tested on a phone.** The card and the space's screen were drawn in the test environment's
+  renderer (Paparazzi) from the call library's and the app's own previews, in the dark and light
+  themes, and the pictures were looked at. The budget is tested as arithmetic (the division by
+  the people watching, the floor at four picture sizes, a grid of bitrates, sizes, people and
+  budgets where it never raises anything, LiveKit's own bitrate for the camera), through the
+  call's controller against a fake RTC session (the budget following people as they join and
+  leave, a failing, slow or invalid budget changing nothing, the camera waiting for it, the
+  card's lines) and the well-known against made-up JSON (bad values, a missing key, not JSON,
+  ports and IPv6 in the server name) and a stand-in client. Who is in a space's voice channels is
+  tested against a stand-in for the room list's source and made-up room states. A call against a
+  real server publishing a budget, with people coming and going, was not tried, and what LiveKit
+  really sends under the cap was not measured. Code checks: ktlint, detekt, Konsist; the debug
+  app compiles.
+- Known limitations: the RTC core sets a track's encoding only when it publishes it and has no way
+  to change it afterwards, so the budget counts the people in the call **when the share starts,
+  or when the camera is first turned on** in the call; the desktop follows them as they come and
+  go. A share started again takes the new count. Following them in a running share needs a change
+  of the core (setting the sender's encoding on a published track), planned for a later core. The
+  WebView call (Labs → *Native calls* off) does not read the budget, and the share sheet has no
+  *Limited by the server* line as the desktop's share dialog has. The space's screen knows who is
+  in a voice channel only once you have joined it; a voice channel you have not joined still
+  opens its preview there.
 
 ## 1.12.35-intercom.18
 

@@ -4,6 +4,172 @@ Versions are `<Element Web version>-intercom.<n>`: the upstream release Lattice 
 followed by Lattice's revision. The app was called InterCom up to 1.12.35-intercom.14, and the
 numbers keep that name; the entries below say what the app was called when they were written.
 
+## 1.12.35-intercom.18
+
+![Settings → Voice & Video: Input mode with Voice activity chosen, Input sensitivity with "Automatically determine input sensitivity" on and a level meter, green, with the line where the microphone opens, and Noise suppression Off, Standard and Strong](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.35-intercom.18/docs/images/voice-settings.png)
+
+<sub>The real settings with a made-up account.</sub>
+
+- **Voice activity or push to talk.** Settings → Voice & Video and the call's audio settings
+  have the same voice settings, kept in one place: a change in one shows in the other and
+  applies to a call that is on.
+  - **Voice activity** (the default) sends the microphone only while you speak. It opens on the
+    first loud 2.5 ms of a word without holding anything back, and stays open 220 ms after it,
+    so that neither the start nor the end of a word is cut. **Automatically determine input
+    sensitivity**, on by default, puts the threshold 14 dB above the room's noise and follows
+    it; turned off, a slider under the meter sets it. The meter shows the microphone's level, the
+    threshold and, in green, when the voice goes through. While the microphone is closed the
+    call sends digital silence, so nobody hears the room and the ring of who speaks follows the
+    voice.
+  - **Push to talk** sends the microphone while you hold a key or a mouse button (the middle or
+    a side button), recorded in the settings. A **release delay**, 200 ms at first and up to a
+    second, keeps the end of the last word; two short sounds of Lattice's own, a rising and a
+    falling glide, on the call's speakers, say when the microphone opens and closes (they can be
+    turned off). It never unmutes: muted or deafened, the key sends nothing and plays nothing.
+  - The key works while Lattice has the focus, in the call and around it; a key that types is
+    left to a text field that has the focus, and the key is let go when the window loses it. For
+    a key that works in every window, the compositor runs `intercom --ptt-down` when it goes down
+    and `intercom --ptt-up` when it comes up; in Hyprland:
+
+    ```ini
+    bind  = , mouse:276, exec, intercom --ptt-down
+    bindr = , mouse:276, exec, intercom --ptt-up
+    ```
+
+    Each command says when it was started, so that on a quick tap a release that arrives
+    before its press is not undone by it. Electron's global shortcuts cannot tell a key being let
+    go, so there is none for push to talk: on Windows it works while Lattice has the focus.
+- **Noise suppression Off, Standard or Strong.** *Standard* is the browser's own, as before.
+  *Strong* is RNNoise 0.2, which takes out keyboards, fans and voices in the background. It runs
+  in a worker of its own beside the voice activity gate, and only *Strong* adds delay: RNNoise's
+  own 20 ms. Without it each 10 ms of sound is sent as it comes, 0.2 ms later (measured; the
+  usual way, through an AudioWorklet, would have added 20 ms to every voice). It takes about a
+  tenth of one core. *Strong* needs the microphone at 48 kHz, which the browser delivers whenever
+  echo cancellation is on; otherwise the browser's suppression runs and the settings say why.
+  Element's noise suppression switch, which never reached the call, is gone into these settings;
+  voice messages follow the choice. In a browser that cannot process the microphone (Firefox,
+  Safari) the call sends it as it is, and its settings say so.
+- **Toasts go under a dialog or menu of the call**, the known issue of 1.12.35-intercom.17. While
+  the call's share dialog, its settings or one of its menus has the window, a toast is under it,
+  as under the app's own dialogs, and over the call again once it closes.
+- Started in the tray at login, Lattice stays there when it installs an update on launch; up to
+  .17 it came back with its window open.
+
+Checked: the call's unit tests (1,614) and browser tests (13), among them the voice pipeline on
+real tracks in Chromium: the microphone passed through untouched with the gate open and as
+silence on every channel while it is closed, 0.2 ms added (at most 0.6 ms) measured by clicks on
+both tracks, RNNoise loaded and running at 48 kHz on about 10 % of a core and refused at
+44.1 kHz, push to talk silent and then sending, stopped cleanly while still starting; the built
+embedded call's worker and RNNoise in Chromium (a beep at −54 dB came out at −80 dB with
+*Strong*, unchanged without it); the web app's tests in the folders it touches (1,640; the notification settings' test had
+lacked a stand-in for moving the read marker since .17, and has it now) and the desktop's (577); the typechecks, oxlint, knip and the call's translations; the toasts
+drawn with the built theme in Chromium, over a call, under its dialog while it has the window
+(and over it with the order of .17), over it again once it closes; both voice settings rendered
+in every state, the slider's thumb on the meter's line within 1.5 pixels. Not checked: the app
+and the Windows installer were not started, so RNNoise and the worker were not loaded from the
+app's own `vector://` and `--ptt-down`/`--ptt-up` did not reach a running Lattice; no call was
+made (no LiveKit here), so the processed microphone, the ring of who speaks and push to talk were
+not tried in a call; nothing was listened to: RNNoise's sound, robotic artefacts, the words' ends
+and the push to talk sounds are to be heard; how fast a press from the command line arrives (it
+starts a second process) was not measured; `bindr` on a mouse button was not tried in Hyprland;
+Firefox and Safari were not tried.
+
+## Android 26.11.1-intercom.18
+
+| Calls in the timeline | The connection's card | A focused tile | Voice channels (Labs) |
+| --- | --- | --- | --- |
+| ![Call tiles in a chat: a running call with its people, its clock and Join; Call ended · 6 s; Missed call with Call back](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.18/docs/images/android-call-tiles.png) | ![The call's connection card: Good with three green bars, ping 30 ms with a graph of the last minute, packet loss, jitter, server, encryption, the camera's and the screen's size, frame rate and bitrate](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.18/docs/images/android-connection-card.png) | ![A call of six: Bob's tile large under the top bar with a grid button and a fullscreen button in its corner, the others in a strip of three under it](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.18/docs/images/android-tile-focus.png) | ![Voice channels in a space: Text channels general and announcements; Voice channels Games with Dana, Lounge green and Connected with Alice speaking, Bob sharing his screen (LIVE) and muted, Charlie muted and deafened, and Music, empty](https://raw.githubusercontent.com/c4g7-dev/InterCom/android-v26.11.1-intercom.18/docs/images/android-voice-channels.png) |
+
+<sub>Drawn from the app's own previews, with made-up people and text.</sub>
+
+`android-v26.11.1-intercom.18`, based on Element X Android 26.11.1. Call library 0.1.2-intercom.9, RTC core
+0.5.0-intercom.5, as in 26.11.1-intercom.17.
+
+- **A call is one tile in the timeline**, as on the desktop: who started it, the people in it
+  and its running time with **Join** while it runs (*In call* when you are in it); afterwards
+  *Call ended* with how long it took ("6 s", "4 min", "1 h 12 min"), *Missed call* with **Call
+  back** or *No answer* for a ring nobody took, or *Call declined*. A ring that is still
+  ringing says *Ada is calling* / *Calling…*. Two announcements of the same call (same room and
+  caller, within 30 seconds) make one tile. The tile learns what became of the call from the
+  call membership events of the loaded history, which have no rows of their own; a day that
+  had nothing but them loses its date separator.
+- **Uploads say how far they are, and a failed one can be sent again on its own.** In the
+  tray above the message field each card shows its percentage (*42%*) with a bar, and a failed card
+  has its own retry button (on the picture, or in the file's icon), which sends that one and
+  leaves the draft as it is. In the timeline a picture or video of yours that is on its way
+  shows its progress over it and a **Retry** pill when it failed; a file shows a ring, or a red
+  retry in its icon's place. A retry after a network failure sends again at once; other
+  failures open the dialog that explains them.
+- **Signal bars in a call**, beside the call's name: three green, two amber or one red, from
+  the ping and the packet loss with the desktop's limits (good under 120 ms and 2 %, fair
+  under 250 ms and 6 %), one red while your media reconnects. A tap opens **the connection's
+  card**: the ping with a graph of the last minute (a finger on it reads a second off) and the
+  average, packet loss and jitter of what you receive, the server, the encryption, the video
+  codec, and the size, frame rate and bitrate of your camera and your screen, with a note when
+  the network or the phone holds them back. The ping is a TCP handshake with the call's server
+  (the SFU the room's transport names, else its token service): every five seconds while the
+  call is on screen, every second while the card is open, never while it is minimised.
+- **Focus a tile**: from three tiles on, a tap on a tile shows it large with the others in a
+  strip, under it (three to a row) or, held sideways, in a column beside it. A tap on a tile of
+  the strip focuses that one; a tap on the focused tile hides the controls as before. In its
+  corner, with the controls, **fullscreen** and **back to everyone**; Back does the same, after
+  leaving fullscreen first. A double tap still goes straight to fullscreen. A shared screen
+  is an ordinary tile of the strip while another tile is focused.
+- **Back in a call** leaves fullscreen, then a focused tile, and only then minimises the call.
+- **Deafen in the minimised call's bar**, beside the microphone, as the desktop's user panel
+  has them side by side while in a call. The bar is a phone's *Voice connected* strip: the
+  microphone, deafen, the room (a tap goes back to the call) and leave.
+- **Voice channels**, as on the desktop, in Labs (*Settings → Labs → Voice channels*, off by
+  default). A call room (`org.matrix.msc3417.call`, and Element's video rooms) is a voice
+  channel: a speaker where a room has its avatar, green while you are in its call, and under it
+  the people in the call, each with their avatar and name, as they join and leave. While you
+  are in the call too: a green ring for who speaks, a crossed microphone for who is muted,
+  **LIVE** for a screen share, and crossed headphones by your own name when you are deafened.
+  **One tap joins** its call without opening the room; with the native call it leaves the call
+  you were in first, and tapped while you are in it, it shows the call. A long press opens the
+  menu, which starts with **Open chat**. With a space chosen in the room list, its rooms are
+  split into **Text channels** and **Voice channels**, under their titles, a room without an
+  avatar having the desktop's `#`; the space's own screen does the same (its spaces first), and
+  a tap on a voice channel you have joined there joins its call too. A space's menu has **New
+  text channel** and **New voice channel** in place of *Create room*: the room is made the way
+  the desktop makes it (a call room for a voice channel, the call's member events open to all,
+  and every member of the space can join it), added to the space and opened, with no
+  invitation step. **A voice channel rings nobody**: joining one with the native call sends no
+  call notification, and a call announced in one by another client shows neither a ringing
+  screen nor a notification, as on the desktop.
+- **Not tested on a phone.** Everything above was drawn in the test environment's renderer
+  (Paparazzi) from the app's and the call library's own previews, in the dark and light themes
+  where the view has both, and the pictures were looked at; a call's screen was drawn upright
+  and sideways. The call tiles are tested against made-up event JSON (rings, notifications,
+  joins and leaves, a call announced twice, a missed one); a real call between two phones was
+  not tried. The upload progress and retry are tested against a stand-in for the upload; an
+  upload to a real server, a network that drops mid-upload and the retry after it were not
+  tried. The connection's numbers are tested against made-up counters and pings; the ping
+  against a real call server, and how the bars behave on mobile data or a poor Wi-Fi, were not
+  tried. The focus is tested as layout arithmetic, through the screen's state (tap, double
+  tap, the tile leaving, Back) and with its buttons on screen; how it feels with live video was
+  not tried. Deafen in the bar is tested on the bar and through the minimised call
+  to the call's controller. The voice channels were drawn in the room list (none in use,
+  people in two, you in one) and on a space's screen; the room type, the creation request with
+  its power levels, the quiet join, the push filter and who is in which channel are tested
+  against stand-ins (a made-up creation event in the local store, a recorded request, a fake
+  call controller and room list). A voice channel created on a phone and seen on the desktop,
+  a join from the list with others in the call, and the list following people as they come
+  and go on a real server were not tried. Code checks: ktlint, detekt, Konsist; the debug app
+  compiles.
+- Known limitations: the core reports only what you receive, so the card has no packet loss
+  for what you send, no transport (UDP, TCP, TURN), and no microphone codec or bitrate, which
+  the desktop's card has. The server is the one the room's transport names: where that is the
+  token service and the SFU is elsewhere, the ping is to the token service. A call's tile
+  knows only the loaded history: for an old call whose start is further back it says *Call
+  ended* without its length. The desktop's *Decline* on a ringing tile is not there; the
+  phone's ringing screen has it. Voice channels: who speaks, who is muted and who shares come
+  from the native call (*Native calls* in Labs, on by default); with the WebView call only who
+  is there shows, and a call started in a voice channel from the WebView may still notify the
+  room. The space's screen does not list who is in each voice channel, and a voice channel you
+  have not joined opens its preview there rather than its call. The names under a voice
+  channel are the people's names in that room, read when they first appear.
+
 ## 1.12.35-intercom.17
 
 ![The update card at four widths: "Update ready" with the release on a line of its own, two lines of what is new, What's new › and the buttons Later and Update across the card; the card while downloading, with its bar and "41 % · 78 MB / 186 MB · 12 MB/s"; the same card narrower, the release wrapping; the mark with Update alone](https://raw.githubusercontent.com/c4g7-dev/InterCom/v1.12.35-intercom.17/docs/images/update-card.png)

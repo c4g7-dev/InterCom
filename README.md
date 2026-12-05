@@ -112,6 +112,8 @@ stand-in, as there is no media server behind it. More, with every change:
 - Noise suppression *Off*, *Standard* (the browser's) or *Strong* (RNNoise 0.2, which takes out
   keyboards, fans and voices in the background, for 20 ms of delay that only *Strong* costs)
 
+<p><img src="docs/images/voice-settings.png" width="420" alt="Settings → Voice &amp; Video: Input mode with Voice activity chosen, Input sensitivity with Automatically determine on and a level meter, and Noise suppression Off, Standard and Strong"></p>
+
 </details>
 
 <details>
@@ -161,6 +163,11 @@ stand-in, as there is no media server behind it. More, with every change:
 - The same near-black look; pictures sent together as one gallery, several sent at once
 - Pictures and files wait above the message field while you type; Discord's bars for unread
   messages above and for the way back to the newest
+- Calls as one tile in the chat; uploads with their progress and a retry; the connection's bars
+  and card with a ping graph; a tile tapped large with the others in a strip; deafen in the
+  small call bar
+- Voice channels (Labs): who is in each under its row, one tap to join without ringing anybody,
+  new text and voice channels in a space
 - Updates itself and finds a release within minutes, with what is new in it; no Firebase
 
 </details>

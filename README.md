@@ -204,7 +204,7 @@ On the [releases page](https://github.com/c4g7-dev/InterCom/releases) their titl
 <details>
 <summary>Version numbers, checksums and the files named <code>InterCom-…</code></summary>
 
-- **Version numbers.** Desktop `1.12.35-intercom.N` (based on Element Web 1.12.35), Android
+- **Version numbers.** Desktop `1.12.36-intercom.N` (based on Element Web 1.12.36; 1.12.35 up to .18), Android
   `26.11.1-intercom.N` (based on Element X 26.11.1). The part after `intercom.` is Lattice's
   revision, the same on both from 14 on (Android went from 7 to 14). It still says `intercom`:
   every install compares these numbers and finds the releases by their tags, and the installs
@@ -306,6 +306,15 @@ requirements of Element Call.
 
 Recommended: enable VP9 and AV1 in LiveKit (`room.enabled_codecs` in `livekit.yaml`), which need
 far fewer bits for shared text, and give the SFU enough uplink for the share bitrates above.
+
+Optional: tell Lattice how much the server can send to calls, and shares and cameras are held to
+it, divided by the people watching (from .19):
+
+```json
+"io.lattice.media": { "server_egress_budget_mbps": 80 }
+```
+
+in `.well-known/matrix/client`, about 80 % of the server's uplink in Mbit/s.
 
 </details>
 

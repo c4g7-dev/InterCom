@@ -149,7 +149,7 @@ changes is what you see: the name, the icon, the shortcuts. What it leaves alone
   on working, and the install directory is replaced in place as before. On Windows the installer
   puts the new version into the same directory (`%LOCALAPPDATA%\Programs\intercom`), and the
   program file is still `InterCom.exe`; the task manager and the list of apps show "Lattice".
-- **The version numbers.** They still read `1.12.35-intercom.N`: every install compares them and
+- **The version numbers.** They still read `1.12.3x-intercom.N`: every install compares them and
   finds the releases by their tags, and the ones from before the rename can read nothing else.
 
 **Shortcuts on Windows.** The installer renames the Start menu shortcut and, if you kept it,

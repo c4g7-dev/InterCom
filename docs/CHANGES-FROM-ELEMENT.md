@@ -1,6 +1,6 @@
 # What Lattice changes compared to Element
 
-Lattice is Element Web / Desktop 1.12.35 with Element Call 0.29.0-rc.2, and Element X Android
+Lattice is Element Web / Desktop 1.12.36 with Element Call 0.29.0, and Element X Android
 26.11.1 with element-call-android 0.1.2 and matrix-rust-rtc 0.5.0, changed in the places listed
 here. Everything else is Element as it is.
 
@@ -42,6 +42,7 @@ button shown on its own) is the app itself.
 | Encoding | 5 Mbit/s, VP8, simulcast with a half-size layer, no content hint | One layer at full size: about 10 Mbit/s at 1080p and 15 Mbit/s at 1440p. The content hint of the preset is kept for every codec. A share, a fullscreen tile and a popped-out tile ask for the best layer; video keeps flowing while the window is in the background | .1 |
 | Codec, bitrate, frame rate | Only through a developer setting | *Advanced*: codec Auto (VP8), VP8, H.264, VP9 or AV1 (every viewer must be able to decode it; nothing checks that); custom bitrate up to 80 Mbit/s; custom frame rate up to 120 | .1 |
 | Server egress budget | — | `server_egress_budget_mbps` (bundled: 300). A share gets at most 80 % of the budget divided by the number of viewers, followed live; below a floor the frame rate drops, not the resolution. A custom bitrate ignores the budget, with a warning | .1 |
+| The server's own budget | — | Read from the homeserver's `.well-known/matrix/client`, `"io.lattice.media": {"server_egress_budget_mbps": N}` (Lattice Server publishes 80 % of its uplink): the share and the camera's full layer are each held to N divided by the people watching, never below 1.5 Mbit/s for 1080p and never above what was chosen, a custom bitrate included; *Limited by the server to …* in the share dialog and the connection card. Without it, the bundled budget as before | .19 |
 | Camera | 720p, 1.7 Mbit/s | 1080p, 6 Mbit/s | .1 |
 | Muted after joining | A failed first publication turns the microphone switch off: you show as muted | The switch stays on and publishing is tried again until it works; a microphone that drops out and comes back returns to what you chose | .1 |
 | Large calls | Joins muted from eight participants on | Joins as your microphone switch says | .1 |
